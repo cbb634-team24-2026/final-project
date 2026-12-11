@@ -1,0 +1,56 @@
+module,variable,original_variable,unit,description
+DEMO_L,SEQN,SEQN,ID,Unique NHANES participant identifier used for cross-module linkage
+DEMO_L,RIDSTATR,RIDSTATR,Category code,Interview and MEC examination completion status
+DEMO_L,RIDEXMON,RIDEXMON,Category code,Six-month period in which the MEC examination occurred
+DEMO_L,RIAGENDR,RIAGENDR,Category code,Participant gender
+DEMO_L,RIDAGEYR,RIDAGEYR,Years,Age at screening; participants aged 80 years or older are coded as 80
+DEMO_L,RIDRETH3,RIDRETH3,Category code,Race and Hispanic origin with a separate non-Hispanic Asian category
+DEMO_L,DMDBORN4,DMDBORN4,Category code,Country-of-birth category: United States or elsewhere
+DEMO_L,DMDEDUC2,DMDEDUC2,Category code,Highest education level among participants aged 20 years or older
+DEMO_L,DMDMARTZ,DMDMARTZ,Category code,Marital status among participants aged 20 years or older
+DEMO_L,RIDEXPRG,RIDEXPRG,Category code,Pregnancy status at examination among females aged 20 to 44 years
+DEMO_L,DMDHHSIZ,DMDHHSIZ,People,Total household size; 7 represents seven or more people
+DEMO_L,INDFMPIR,INDFMPIR,Ratio,Ratio of family income to the poverty threshold; 5 represents 5 or greater
+DEMO_L,WTINT2YR,WTINT2YR,Survey weight,Full-sample two-year interview weight
+DEMO_L,WTMEC2YR,WTMEC2YR,Survey weight,Full-sample two-year MEC examination weight
+DEMO_L,SDMVSTRA,SDMVSTRA,Survey design code,Masked pseudo-stratum used for variance estimation
+DEMO_L,SDMVPSU,SDMVPSU,Survey design code,Masked pseudo-PSU used for variance estimation
+SLQ_L,SLQ300,SLQ300,HH:MM,Usual sleep time on weekdays or workdays
+SLQ_L,SLQ310,SLQ310,HH:MM,Usual wake time on weekdays or workdays
+SLQ_L,SLD012,SLD012,Hours,Usual sleep duration on weekdays or workdays
+SLQ_L,SLQ320,SLQ320,HH:MM,Usual sleep time on weekends
+SLQ_L,SLQ330,SLQ330,HH:MM,Usual wake time on weekends
+SLQ_L,SLD013,SLD013,Hours,Usual sleep duration on weekends
+PAQ_L,PAD790Q,PAD790Q,Count,Reported frequency of moderate-intensity leisure-time physical activity
+PAQ_L,PAD790U,PAD790U,Time-unit code,"Frequency unit for moderate activity: day, week, month, or year"
+PAQ_L,PAD800,PAD800,Minutes/session,Duration of each moderate-intensity leisure-time activity session
+PAQ_L,PAD810Q,PAD810Q,Count,Reported frequency of vigorous-intensity leisure-time physical activity
+PAQ_L,PAD810U,PAD810U,Time-unit code,"Frequency unit for vigorous activity: day, week, month, or year"
+PAQ_L,PAD820,PAD820,Minutes/session,Duration of each vigorous-intensity leisure-time activity session
+PAQ_L,PAD680,PAD680,Minutes/day,"Usual sedentary time on a typical day, excluding sleep"
+DR1TOT_L,WTDRD1,WTDRD1,Survey weight,Day 1 dietary recall sample weight
+DR1TOT_L,DR1DRSTZ,DR1DRSTZ,Status code,Day 1 dietary recall quality and completion status
+DR1TOT_L,DR1DAY,DR1DAY,Day-of-week code,Day of the week represented by the Day 1 dietary recall
+DR1TOT_L,DR1_300,DR1_300,Category code,"Whether yesterday's food intake was more than, the same as, or less than usual"
+DR1TOT_L,DR1TKCAL,DR1TKCAL,kcal/day,Total Day 1 energy intake
+DR1TOT_L,DR1TPROT,DR1TPROT,g/day,Total Day 1 protein intake
+DR1TOT_L,DR1TSUGR,DR1TSUGR,g/day,Total Day 1 sugar intake
+DR1TOT_L,DR1TFIBE,DR1TFIBE,g/day,Total Day 1 dietary fiber intake
+DR1TOT_L,DR1TSFAT,DR1TSFAT,g/day,Total Day 1 saturated fatty acid intake
+BMX_L,BMI,BMXBMI,kg/m²,Body mass index: weight in kilograms divided by height in meters squared
+DPQ_L,DPQ010,DPQ010,0–3 points,Frequency of little interest or pleasure over the past two weeks
+DPQ_L,DPQ020,DPQ020,0–3 points,"Frequency of feeling down, depressed, or hopeless over the past two weeks"
+DPQ_L,DPQ030,DPQ030,0–3 points,Frequency of sleep problems or sleeping too much over the past two weeks
+DPQ_L,DPQ040,DPQ040,0–3 points,Frequency of tiredness or low energy over the past two weeks
+DPQ_L,DPQ050,DPQ050,0–3 points,Frequency of poor appetite or overeating over the past two weeks
+DPQ_L,DPQ060,DPQ060,0–3 points,Frequency of negative self-perception over the past two weeks
+DPQ_L,DPQ070,DPQ070,0–3 points,Frequency of trouble concentrating over the past two weeks
+DPQ_L,DPQ080,DPQ080,0–3 points,Frequency of psychomotor slowing or restlessness over the past two weeks
+DPQ_L,DPQ090,DPQ090,0–3 points,Frequency of thoughts of death or self-harm over the past two weeks
+HUQ_L,general_health,HUQ010,1–5 category,"Self-rated general health: excellent, very good, good, fair, or poor"
+FNQ_L,FNQ510,FNQ510,Frequency category,"Frequency of feeling worried, nervous, or anxious"
+FNQ_L,FNQ520,FNQ520,Severity category,"Intensity of worry, nervousness, or anxiety during the most recent episode"
+OCQ_L,OCD150,OCD150,Category code,Work or employment status during the previous week
+OCQ_L,OCQ180,OCQ180,Hours/week,Total hours worked at all jobs or businesses during the previous week
+OCQ_L,OCQ215,OCQ215,Days/week,Usual number of workdays per week
+OCQ_L,OCQ383,OCQ383,Reason category,Main reason for not working during the previous week
