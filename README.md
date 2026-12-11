@@ -261,7 +261,7 @@ This section will evaluate storage, processing, API, and rendering behavior at t
 
 ## 10. Limitations & Failure Modes
 
-This section will document data, pipeline, API, dashboard, and operational failure modes after the remaining system components are implemented.
+**Analysis 1 & Sensitivity Analysis (3A):** MAR is an untestable assumption; missingness diagnostics cannot establish it, and the MNAR delta grid covers only selected departures. DPQ imputed means were higher than observed means (e.g., DPQ010: 0.782 vs 0.480), potentially reflecting both conditional differences and distortion from Gaussian draws with rounding/clipping, which may affect PHQ-9 classification. Activity duration/unit gaps were filled deterministically using intensity-specific medians/modes, without propagating repair uncertainty; the 150-minute indicator also sums moderate and vigorous minutes without intensity weighting. Using raw WTMEC2YR as frequency weights with HC0 does not account for NHANES strata/PSUs and can understate within-imputation uncertainty, so weighted results are exploratory rather than design-based population inference. All findings are cross-sectional associations, not causal effects. Further diagnostics are documented in [missing-mechanism/README.md](missing-mechanism/README.md).
 
 ## 11. Author Contributions
 
