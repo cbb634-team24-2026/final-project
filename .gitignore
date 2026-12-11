@@ -1,0 +1,13 @@
+# Participant-level multiple-imputation intermediates: generate locally
+/missing-mechanism/imputed_data/
+
+# Local compatibility links used by the existing analysis scripts
+/final-project-data_processing
+/missing-mechanism/01_clean_codes.py
+/missing-mechanism/variable_metadata.csv
+
+# Local Python environment and caches
+.venv/
+__pycache__/
+*.py[cod]
+.DS_Store
