@@ -32,37 +32,85 @@ COMPLETED               COMPLETED               PLANNED                 PLANNED
 ### Files maintained by this pipeline
 
 ```text
-main
-└── README.md                # Project overview and design document
-
-data_processing
-├── .gitignore               # Excludes local raw and generated data
-├── Data.ipynb               # Original exploratory notebook
-├── build_nhanes_tidy.py     # XPT ingestion, selection, validation, and merge
-├── 01_clean_codes.py        # Codebook-based special-code normalization
-├── variable_metadata.csv    # Variable names, modules, units, and descriptions
-└── cleaning_code_log.csv    # Audited replacement counts by variable
+final-project/
+├── README.md                         # Project overview and design document
+├── .gitignore                        # Local intermediates, environment and helper links
+├── data-cleaning/
+│   ├── .gitignore                    # Raw XPT and generated participant CSV exclusions
+│   ├── README                        # Data-processing notes
+│   ├── Data.ipynb                     # Original exploratory notebook
+│   ├── build_nhanes_tidy.py           # XPT ingestion, validation and participant merge
+│   ├── 01_clean_codes.py              # Codebook-based special-code normalization
+│   ├── variable_metadata.csv         # Variable definitions and provenance
+│   └── cleaning_code_log.csv         # Audited replacement counts
+└── missing-mechanism/
+    ├── README.md                     # Detailed methods, diagnostics and validation
+    ├── 02_missingness_diagnosis.py    # Eligibility and missingness diagnostics
+    ├── 03_multiple_imputation.py      # Five eligibility-restricted MI datasets
+    ├── 04_regression_and_sensitivity.py # Pooled regression and sensitivity analyses
+    ├── missingness_breakdown.csv
+    ├── missingness_mechanism_tests.csv
+    ├── imputation_diagnostics.csv
+    ├── imputation_trace.csv
+    ├── imputation_validation.csv
+    ├── analysis1_forest_results.csv
+    ├── sensitivity_3a_comparisons.csv
+    ├── sensitivity_3a_mnar_tipping.csv
+    └── imputed_data/                  # Generated locally; ignored; DO NOT COMMIT
+        └── nhanes_mi_1.csv ... nhanes_mi_5.csv
 ```
 
-Raw XPT files and generated participant-level CSV files are local artifacts and are not committed to the repository. The local copies were used to produce the dimensions and audit statistics documented below.
+The tree lists the core pipeline files and marks the local-only imputation directory. Raw XPT files, generated `nhanes_tidy.csv`/`nhanes_clean.csv`, and the five participant-level imputation CSVs are local artifacts. `imputed_data/` is excluded by the root `.gitignore`; omit it when uploading files through the GitHub website as well. Aggregate diagnostic and regression tables remain tracked for review and downstream API/dashboard use.
 
 ### Quick start
 
-Requirements: Python 3.10 or later with `numpy` and `pandas`.
+Use **Python 3.12** (the validated runtime). The imputation adapter requires **scikit-learn 1.10.0**. From the repository root, create and activate an environment (macOS/Linux):
 
 ```bash
-python -m pip install numpy pandas
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install numpy pandas scipy statsmodels scikit-learn==1.10.0 threadpoolctl
 ```
 
-Download the nine module XPT files from the [CDC/NCHS NHANES August 2021–August 2023 data files page](https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2021/DataFiles/) and store them outside the repository. From the repository directory, run:
+Download the nine module XPT files from the [CDC/NCHS NHANES August 2021–August 2023 data files page](https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2021/DataFiles/) into an external directory. Replace `/path/to/nhanes-xpt` below with that directory, then run acquisition and cleaning from the repository root:
 
 ```bash
-git switch data_processing
-python build_nhanes_tidy.py --data-dir /path/to/nhanes-xpt --output-dir .
-python 01_clean_codes.py --input nhanes_tidy.csv --output-dir .
+python data-cleaning/build_nhanes_tidy.py \
+  --data-dir /path/to/nhanes-xpt --output-dir data-cleaning
+python data-cleaning/01_clean_codes.py \
+  --input data-cleaning/nhanes_tidy.csv --output-dir data-cleaning
 ```
 
-The first command creates `nhanes_tidy.csv` and `variable_metadata.csv`. The second creates `nhanes_clean.csv` and `cleaning_code_log.csv`. Generated participant-level CSV files remain local; the tracked metadata and audit files are snapshots from a validated pipeline run.
+The existing analysis scripts retain their original helper-file lookup conventions. Before the first analysis run in a fresh clone, create these **local-only compatibility links**; all three are ignored by Git. They point to the actual `data-cleaning/` files without changing the analysis code:
+
+```bash
+ln -s data-cleaning final-project-data_processing
+ln -s ../data-cleaning/01_clean_codes.py missing-mechanism/01_clean_codes.py
+ln -s ../data-cleaning/variable_metadata.csv missing-mechanism/variable_metadata.csv
+```
+
+Then run the three analysis stages in order, still from the repository root:
+
+```bash
+python missing-mechanism/02_missingness_diagnosis.py \
+  --input data-cleaning/nhanes_clean.csv \
+  --routing-input data-cleaning/nhanes_tidy.csv \
+  --output-dir missing-mechanism
+
+python missing-mechanism/03_multiple_imputation.py \
+  --input data-cleaning/nhanes_clean.csv \
+  --routing-input data-cleaning/nhanes_tidy.csv \
+  --breakdown missing-mechanism/missingness_breakdown.csv \
+  --output-dir missing-mechanism
+
+python missing-mechanism/04_regression_and_sensitivity.py \
+  --input data-cleaning/nhanes_clean.csv \
+  --mi-dir missing-mechanism/imputed_data \
+  --output-dir missing-mechanism \
+  --pa-unit-policy mode
+```
+
+Stage 02 writes the missingness tables; stage 03 regenerates the five local imputation CSVs and their diagnostics; stage 04 writes the forest-result and sensitivity CSVs. The scripts print their result summaries and validation checks. Detailed assumptions and audit records are documented in [missing-mechanism/README.md](missing-mechanism/README.md).
 
 API and dashboard startup commands: [_________________] (Add after implementation.)
 
