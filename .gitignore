@@ -1,13 +1,20 @@
-# Participant-level multiple-imputation intermediates: generate locally
-/missing-mechanism/imputed_data/
+# Python bytecode, notebook checkpoints and OS metadata (all directories)
+__pycache__/
+*.py[cod]
+*$py.class
+.ipynb_checkpoints/
+.DS_Store
+
+# Raw and generated participant-level data (all directories)
+imputed_data/
+nhanes_tidy.csv
+nhanes_clean.csv
+*.xpt
+
+# Local Python environment
+.venv/
 
 # Local compatibility links used by the existing analysis scripts
 /final-project-data_processing
 /missing-mechanism/01_clean_codes.py
 /missing-mechanism/variable_metadata.csv
-
-# Local Python environment and caches
-.venv/
-__pycache__/
-*.py[cod]
-.DS_Store
