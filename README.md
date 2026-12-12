@@ -184,7 +184,7 @@ Information loss and bias assessment: [_________________] (Explain potential inf
 
 ## 6. Analyses & Validation
 
-### 6.1 Analysis 1 & Sensitivity Analysis (3A): Lifestyle, Depression, and Missing-Data Robustness
+### 6.1 Analysis 1 & Sensitivity Analysis: Lifestyle, Depression, and Missing-Data Robustness
 
 This cross-sectional association analysis follows **eligibility diagnosis → 5x MICE under MAR → Rubin-pooled logistic models → sensitivity & MNAR tipping-point checks**. Scripts and results are in [missing-mechanism/](missing-mechanism/), with implementation and technical audits in its [README](missing-mechanism/README.md).
 
