@@ -1,0 +1,10 @@
+fastapi>=0.115,<1
+pydantic>=2.9,<3
+uvicorn>=0.30,<1
+httpx>=0.27,<1
+pytest>=8,<10
+numpy>=2,<3
+pandas>=2.2,<3
+scipy>=1.14,<2
+statsmodels>=0.14,<1
+threadpoolctl>=3,<4
