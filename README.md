@@ -18,7 +18,7 @@
 
 This project builds an end-to-end informatics pipeline from the CDC National Health and Nutrition Examination Survey (NHANES) August 2021–August 2023 public-use release. The system covers data acquisition, participant-level integration, codebook-based cleaning, an explicit API, and an interactive dashboard.
 
-**Research question** — How do sleep, work hours, activity, body mass index and diet relate to depressive symptoms, self-rated health and anxiety among adult NHANES examinees?
+**Research question** — How do sleep, work, sedentary time, physical activity and diet relate to depressive symptoms, self-rated health, anxiety and obesity among adult NHANES examinees?
 
 The dashboard lets readers check how missing data affect the findings, compare adjusted associations across outcomes and explore lifestyle patterns. [Run the pipeline](#2-repository-structure--quick-start) or browse the [analysis results](#6-analyses--validation), [API guide](api/README.md) and [dashboard guide](dashboard/README.md).
 
@@ -70,6 +70,7 @@ final-project/
     ├── imputation_trace.csv
     ├── imputation_validation.csv
     ├── analysis1_forest_results.csv
+    ├── sensitivity_bmi_adjusted.csv
     ├── sensitivity_3a_comparisons.csv
     ├── sensitivity_3a_mnar_tipping.csv
     └── imputed_data/                  # Generated locally; ignored; DO NOT COMMIT
@@ -137,7 +138,7 @@ python -m pip install -r cluster-analysis/requirements.txt
 python cluster-analysis/execute_notebook.py
 ```
 
-**Interactive dashboard** — The overview and clustering views require the local cleaned CSV. Live regression, including the anxiety model in the three-outcome comparison, also requires all five local imputation files. For the FastAPI and Streamlit services, follow the startup commands in [Section 7](#7-api-design) and [Section 8](#8-dashboard-design--preview).
+**Interactive dashboard** — The overview and clustering views require the local cleaned CSV. All four default regressions and their dietary extensions use saved estimates. Live subgroup and PHQ-9 cutoff changes require the five local imputation files. For the FastAPI and Streamlit services, follow the startup commands in [Section 7](#7-api-design) and [Section 8](#8-dashboard-design--preview).
 
 ## 3. Dataset, Acquisition, Permissions & Provider Quality
 
@@ -229,24 +230,17 @@ DPQ010's observed versus imputed-cell mean is **0.480 versus 0.782**, flagged fo
 
 ### 6.1.3 Sensitivity & MNAR Tipping-Point Analysis
 
-The MAR MI baseline and its robustness checks use Model 1A, specified in Section 6.2.2. The four comparison settings are `MAR_MI`, `Complete_Case`, `WTMEC2YR_freq_HC0` and `Exclude_pregnant`.
+[Depression comparisons](missing-mechanism/sensitivity_3a_comparisons.csv) cover five settings (113 rows). Model 1A under MAR (N = 6,064) is compared with strict complete cases (4,465, excluding activity repairs), raw WTMEC2YR frequency weights with HC0 (6,064), exclusion of known pregnancy (6,023) and additional BMI adjustment (6,064).
 
-Model 1A is compared with:
+[Additional BMI adjustment](missing-mechanism/sensitivity_bmi_adjusted.csv) uses four BMI categories with 18.5 to <25 kg/m² as the reference. The six fits cover depression, self-rated health and anxiety with and without diet. For depression, the short-sleep OR shifts from 1.978 to 1.972 and the activity OR from 0.650 to 0.659. BMI defines obesity and is excluded from its predictors.
 
-1. **Complete case (N=4,432):** exclude missing required features/outcomes and all PA-repaired records. All 21 original PA-repair records are excluded; nine would otherwise have complete derived inputs.
-2. **Weighting (N=6,064):** use WTMEC2YR as frequency weights with HC0 covariance, then Rubin-pool.
-3. **Pregnancy exclusion (N=6,023):** exclude RIDEXPRG=1; retain unknown pregnancy status.
-4. **MNAR delta adjustment:** shift only the imputed PHQ-9 totals of **854** adults with originally incomplete items by integer **δ=−4 through +4**, clip to [0,27], reclassify at 10 and refit/pool. Originally complete scores remain unchanged.
-
-[sensitivity_3a_comparisons.csv](missing-mechanism/sensitivity_3a_comparisons.csv) contains **100 rows** across the four model settings; [sensitivity_3a_mnar_tipping.csv](missing-mechanism/sensitivity_3a_mnar_tipping.csv) contains **90 rows** tracking ten lifestyle coefficients across nine deltas.
-
-Only **sleep >9 h** changes its nominal p<0.05 decision: baseline **p=0.03797**, nearest tipping deltas **−1 (p=0.07121)** and **+2 (p=0.07431)**. Flips occur at **−4, −3, −2, −1, +2 and +3**; significance returns at **+4 (p=0.03624)**, showing a nonmonotonic pattern. The other nine lifestyle coefficients retain their baseline significance status. Detailed repair counts and audit records remain in the [analysis README](missing-mechanism/README.md#completed-regression-run-and-checks-2026-12-10).
+[MNAR tipping analysis](missing-mechanism/sensitivity_3a_mnar_tipping.csv) shifts only the imputed PHQ-9 totals of 854 adults with incomplete items by δ = −4 through +4, clips to [0, 27] and refits Model 1A (seven contrasts × nine shifts). Only **sleep >9 h** crosses p = 0.05. From p = 0.03931 at δ = 0, the nearest flips occur at −1 (0.07382) and +2 (0.07675). Flips occur at −4, −3, −2, −1, +2 and +3. At +4, p returns to 0.03664.
 
 ## 6.2 Analysis 2: Multivariable Logistic Regression
 
 ### 6.2.1 Analytic Cohort & Lifestyle Feature Engineering
 
-[04_regression_and_sensitivity.py](missing-mechanism/04_regression_and_sensitivity.py) applies identical feature definitions to the original and five MI datasets. The adult examination cohort requires `RIDAGEYR >= 20` and `RIDSTATR == 2`, giving **N = 6,064**. Outcomes are **PHQ-9 ≥10** (all nine items required) and **poor general health (4/5 versus 1–3)**.
+[04_regression_and_sensitivity.py](missing-mechanism/04_regression_and_sensitivity.py) applies identical feature definitions to the original and five MI datasets. The adult examination cohort requires `RIDAGEYR >= 20` and `RIDSTATR == 2`, giving **N = 6,064**. The four models share the following predictors. BMI is used to define obesity and for separate sensitivity fits.
 
 | Feature | Definition / reference |
 |---|---|
@@ -254,34 +248,34 @@ Only **sleep >9 h** changes its nominal p<0.05 decision: baseline **p=0.03797**,
 | Work status | Not working; employed <35 h/week (part-time), **35–45 h/week (reference)**, >45 h/week (overwork) |
 | Sedentary time | `PAD680 / 60`, in hours/day; OR per additional hour |
 | Physical activity | Total moderate + vigorous minutes/week; ≥150 versus <150 (reference), without doubling vigorous minutes |
-| BMI | <18.5, **18.5 to <25 (reference)**, 25 to <30, ≥30 kg/m² |
 | Demographic / SES adjustment | Age per decade, sex, race/ethnicity, education, marital status and income-to-poverty ratio |
 
 For positive activity frequencies, missing duration/unit receives the intensity-specific median/mode (**45 minutes; W**); complete-case analysis excludes these repairs. Zero activity frequency gives zero weekly minutes, and missing PHQ-9 totals remain missing. Employment imputed as working with unavailable work hours uses the documented full-time fallback. Dietary effects are scaled per **10 percentage points of total-sugar energy** and **5 g fiber/1,000 kcal**.
 
-### 6.2.2 Core Models & Rubin-Pooled Results (Models 1A, 1B, 1C)
+### 6.2.2 Four Health Outcomes and Rubin-Pooled Results
 
-| Model | Outcome and specification | N per imputation |
-|---|---|---:|
-| 1A | PHQ-9 ≥10; all lifestyle and demographic/SES predictors | 6,064 |
-| 1B | Poor general health; same predictors as 1A | 6,064 |
-| 1C | PHQ-9 ≥10; 1A plus sugar and fiber among reliable dietary recalls | 4,793 |
+| Model | Outcome definition | N | Mean events across five imputations |
+|---|---|---:|---:|
+| 1A | Depressive symptoms (PHQ-9 ≥10, all nine items required) | 6,064 | 819.4 |
+| 1B | Fair or poor general health (4–5 vs 1–3) | 6,064 | 1,182.8 |
+| 1D | Frequent anxiety (daily or weekly vs less often) | 6,064 | 2,476.6 |
+| 1E | Obesity (BMI ≥30 kg/m²) | 6,064 | 2,508.2 |
 
-Model 1C excludes five of **4,798** reliable recalls with zero energy. Logistic coefficients are Rubin-pooled across five datasets, yielding ORs, 95% CIs, two-sided p-values and FMI.
+**Adjusted odds ratios (95% CI).** Logistic coefficients and their covariance matrices are pooled across five imputations using Rubin's rules.
 
-Selected model 1A results; the output retains all coefficients, including nonsignificant contrasts:
+| Exposure | Depression | Fair / poor health | Frequent anxiety | Obesity |
+|---|---:|---:|---:|---:|
+| Sleep <7 h | 1.978 (1.629–2.402) | 1.596 (1.345–1.895) | 1.529 (1.331–1.755) | 1.220 (1.064–1.400) |
+| Sleep >9 h | 1.260 (1.011–1.569) | 1.344 (1.111–1.627) | 1.067 (0.910–1.252) | 0.932 (0.796–1.091) |
+| Not working | 1.680 (1.300–2.172) | 1.694 (1.380–2.078) | 1.468 (1.261–1.709) | 0.891 (0.768–1.034) |
+| Part-time | 1.086 (0.798–1.478) | 1.018 (0.776–1.336) | 1.266 (1.050–1.527) | 0.805 (0.668–0.972) |
+| Overwork | 1.084 (0.786–1.496) | 0.915 (0.682–1.229) | 1.075 (0.891–1.298) | 1.020 (0.847–1.229) |
+| Sedentary time (+1 h/day) | 1.051 (1.027–1.075) | 1.067 (1.046–1.088) | 1.053 (1.036–1.070) | 1.075 (1.058–1.093) |
+| Activity ≥150 min/week | 0.650 (0.546–0.773) | 0.414 (0.356–0.481) | 0.810 (0.724–0.906) | 0.611 (0.547–0.682) |
 
-| Exposure / comparison | Adjusted OR (95% CI) |
-|---|---|
-| Sleep <7 h vs 7–9 h | 1.972 (1.625–2.394) |
-| Sleep >9 h vs 7–9 h | 1.262 (1.013–1.572) |
-| Not working vs full-time | 1.681 (1.300–2.174) |
-| Sedentary time, per hour/day | 1.049 (1.025–1.074) |
-| Activity ≥150 vs <150 total min/week | 0.659 (0.553–0.785) |
+Short sleep and longer sedentary time were associated with higher odds of all four outcomes. Activity ≥150 min/week was associated with lower odds of each (nominal p < 0.05 throughout).
 
-Model 1B: obesity versus normal BMI has OR **1.957 (1.614–2.374)**. Model 1C: sugar has OR **1.111 (1.016–1.214)** per 10 percentage points; fiber has OR **0.870 (0.765–0.990)** per 5 g/1,000 kcal.
-
-[analysis1_forest_results.csv](missing-mechanism/analysis1_forest_results.csv) contains **98 rows**, including all coefficients and reference groups, used by the regression API and dashboard forest plots.
+Diet extensions **1C** (depression), **1B_diet**, **1D_diet** and **1E_diet** include 4,793 adults after excluding five reliable recalls with zero energy. For 1C, the OR was 1.111 (1.018–1.214) for sugar and 0.866 (0.762–0.984) for fiber. [Full results](missing-mechanism/analysis1_forest_results.csv) include all eight specifications and their reference groups (232 rows).
 
 ### 6.2.3 Interactive Threshold & Subgroup Extensions (via API)
 
@@ -292,7 +286,7 @@ Model 1B: obesity versus normal BMI has OR **1.957 (1.614–2.374)**. Model 1C: 
 - **Subgroups:** inclusive age bounds within **20–80** and gender `all`, `1` (male) or `2` (female). A single-gender model omits the constant gender term and reports it in `omitted_terms`.
 - **Diet covariates:** optional sugar-energy percentage and fiber density, restricted to reliable recalls with positive energy.
 
-Default full-cohort Models 1A, 1B and 1C use the CSV **precomputed** path. Modified cutoffs, anxiety, age/gender subgroups, or diet-adjusted general health use **live_rubin_pooled**: filter each of the five local MI datasets, refit logistic regression, and combine estimates using Rubin's Rules. An `lru_cache` caches parameter combinations with file signatures; changing the parameters does not rerun MICE. Missing MI files return **HTTP 503**; invalid parameters or unestimable subgroups return **HTTP 422**.
+All default full-cohort fits, including diet and eligible `adjust_bmi=true` sensitivity fits, use `precomputed` results. `outcome=obesity` rejects BMI adjustment (HTTP 422). Modified PHQ-9 cutoffs or age/gender filters trigger `live_rubin_pooled` fits on the existing MI datasets. The API caches results by parameters and file signatures. Missing live inputs return HTTP 503 and unestimable subgroups return HTTP 422.
 
 The response includes the selected model, parameters, coefficient-level ORs, 95% CIs, p-values and FMI, per-imputation sample/event counts, and omitted terms. The API path and Model 1A/1B/1C identifiers remain unchanged for compatibility; this documentation groups regression under **Analysis 2**.
 
@@ -317,12 +311,12 @@ The dashboard presents clustering results. The separate Model 1A risk calculator
 | GET | `/api/v1/overview` | Cached adult cohort funnel, 23-feature dictionary, nine-module completeness, six original-scale histograms and reference cutoffs |
 | GET | `/api/v1/health` | `status`, `precomputed_ready`, `live_recompute_available`, `cohort_n` (6,064) |
 | GET | `/api/v1/missingness` | Optional `module`, `include_imputation_diag`; returns `breakdown`, `mechanism_tests`, `imputation_diagnostics`; missing numeric values become JSON `null` |
-| GET | `/api/v1/analysis1/regression` | `outcome`, `phq9_threshold`, `include_diet`, `age_min`, `age_max`, `gender`; returns `mode`, `model`, `parameters`, `results`, `omitted_terms` |
+| GET | `/api/v1/analysis1/regression` | `outcome` (phq9, general_health, anxiety, obesity), `phq9_threshold`, `include_diet`, `adjust_bmi`, `age_min`, `age_max`, `gender`; returns `mode`, `model`, `parameters`, `results`, `omitted_terms` |
 | GET | `/api/v1/sensitivity/3a` | Optional `setting`, integer `mnar_delta` from −4 to +4; returns `available_settings`, `comparisons`, selected `tipping_point` and full `offset_curve` |
 | GET | `/api/v1/clustering/profiles` | `mode` (lifestyle/lifestyle_demo/all), `k` (2–8), `weighting`; returns execution mode, metrics, raw-scale profile heatmap, PCA, external tests, k evaluation, nine weighting comparisons and Table 1 |
-| POST | `/api/v1/profile/risk-calculator` | Eight fields: `sleep_hrs`, `sedentary_hrs`, `mvpa_min_wk`, `work_status`, `bmi`, `age`, `gender`, `indfmpir`; returns `predicted_probability`, `baseline_probability`, `relative_risk_ratio`, `risk_drivers`, `baseline_profile`, `assumed_covariates`, `interpretation`, `model` and optional `matched_cluster` (null if clustering is unavailable) |
+| POST | `/api/v1/profile/risk-calculator` | `sleep_hrs`, `sedentary_hrs`, `mvpa_min_wk`, `work_status`, `age`, `gender`, `indfmpir`; returns `predicted_probability`, `baseline_probability`, `relative_risk_ratio`, `risk_drivers`, `baseline_profile`, `assumed_covariates`, `interpretation`, `model` and optional `matched_cluster` (null if clustering is unavailable) |
 
-The risk calculator uses Model 1A's Rubin-pooled log coefficients. Its healthy baseline is 8 h sleep/day, 4 h sedentary time/day, 150 activity min/week, full-time work and BMI 22, holding age, gender and income fixed. Unprovided race/ethnicity, education and marital-status covariates use the model reference categories. `relative_risk_ratio` is the ratio of two predicted probabilities; each `risk_drivers` entry reports a `behavior` and its `log_odds_increment` relative to that baseline.
+The risk calculator uses Model 1A's Rubin-pooled log coefficients. The optional legacy `bmi` field has no effect on predictions. The comparison baseline is 8 h sleep/day, 4 h sedentary time/day, 150 activity min/week, and full-time work, holding age, gender and income fixed. Unprovided race/ethnicity, education and marital-status covariates use the model reference categories. `relative_risk_ratio` is the ratio of two predicted probabilities; each `risk_drivers` entry reports a `behavior` and its `log_odds_increment` relative to that baseline.
 
 Missing analysis artifacts return **503**; invalid inputs or unestimable subgroups return **422**, with details in the JSON `detail` field. Live regression requires all five `missing-mechanism/imputed_data/nhanes_mi_1.csv` through `nhanes_mi_5.csv` files. Precomputed endpoints use the aggregate result tables.
 
@@ -345,8 +339,8 @@ Interactive API documentation: [http://127.0.0.1:8000/docs](http://127.0.0.1:800
 | Tab | Views and interactions |
 |---|---|
 | **Overview & Variables** | Cohort eligibility branches, module/feature completeness, Sankey and Treemap variable architecture, six baseline histograms and filterable coding dictionary |
-| **01 · MI & Sensitivity (Analysis 1)** | Compare four sensitivity settings. Select exposures and drag the MNAR pin to an integer shift from −4 to +4 to inspect changes in significance. Expand the diagnostics panel for mechanism tests and imputation summaries. |
-| **02 · Multivariable Regression (Analysis 2)** | Filter by outcome, PHQ-9 cutoff, age, gender and diet. Review the model specification, switch between lifestyle and covariate forests, compare all three outcomes and inspect ORs, 95% CIs, p-values and FMI. |
+| **01 · MI & Sensitivity (Analysis 1)** | Compare five depression settings including BMI adjustment. Select exposures and drag the MNAR pin to an integer shift from −4 to +4 to inspect changes in significance. Expand the diagnostics panel for mechanism tests and imputation summaries. |
+| **02 · Multivariable Regression (Analysis 2)** | Filter by outcome, PHQ-9 cutoff, age, gender and diet. Review the model specification, switch between lifestyle and covariate forests, compare all four outcomes, check BMI sensitivity for the three non-obesity outcomes and inspect ORs, 95% CIs, p-values and FMI. |
 | **03 · Lifestyle Clustering (Analysis 3)** | Explore the three baseline profiles or change the feature set, k or weights. Each exploratory card shows the two largest absolute mean z scores and original-scale summaries. Inspect the heatmap, PCA, external comparisons and Table 1. |
 
 Charts have transparent backgrounds, hidden modebars and fixed axes except the PCA scatter. Tables and hover text use meaningful names with variable codes; p/q-values use scientific notation below 0.001, counts use comma separators, and OR/CI values use two decimals.
@@ -366,7 +360,7 @@ Local preview: [http://127.0.0.1:8501](http://127.0.0.1:8501). The default backe
 
 ### Verification
 
-With FastAPI running and the local data prepared, run the full suite from the project root. The December 13, 2026 run passed **107 tests** with warnings treated as errors. Checks cover the HTTP-only frontend, API responses, regression pooling, sensitivity interactions, clustering and exploratory card rendering.
+With FastAPI running and the local data prepared, run the full suite from the project root. The December 13, 2026 run passed **126 tests** with warnings treated as errors. Checks cover the HTTP-only frontend, API responses, regression pooling, sensitivity interactions, clustering and exploratory card rendering.
 
 ```bash
 python -m py_compile dashboard/app.py tests/test_dashboard.py
@@ -379,7 +373,7 @@ This section will evaluate storage, processing, API, and rendering behavior at t
 
 ## 10. Limitations & Failure Modes
 
-**Analyses 1–2:** MAR is an untestable assumption; missingness diagnostics cannot establish it, and the MNAR delta grid covers only selected departures. DPQ imputed means were higher than observed means (e.g., DPQ010: 0.782 vs 0.480), potentially reflecting both conditional differences and distortion from Gaussian draws with rounding/clipping, which may affect PHQ-9 classification. Activity duration/unit gaps were filled deterministically using intensity-specific medians/modes, without propagating repair uncertainty; the 150-minute indicator also sums moderate and vigorous minutes without intensity weighting. Using raw WTMEC2YR as frequency weights with HC0 does not account for NHANES strata/PSUs and can understate within-imputation uncertainty, so weighted results are exploratory rather than design-based population inference. All findings are cross-sectional associations, not causal effects. Further diagnostics are documented in [missing-mechanism/README.md](missing-mechanism/README.md).
+**Analyses 1–2.** These cross-sectional associations cannot establish causality or mediation through BMI. The obesity threshold discards variation within groups and the primary cohort includes known pregnancies. MAR is untestable and the MNAR grid covers selected departures. Higher imputed DPQ means (DPQ010 0.782 vs 0.480 observed) may reflect participant differences or Gaussian draws with rounding and clipping. Deterministic activity repairs omit repair uncertainty, and total minutes weight both intensities equally. Raw frequency weights with HC0 omit NHANES strata and PSUs and may understate uncertainty. See the [technical audit](missing-mechanism/README.md).
 
 **Analysis 3.** The [complete-case sample](cluster-analysis/outputs/complete_case_retention.csv) falls from 4,667 adults for lifestyle features to 4,133 with demographics and 3,743 with all features. Both sample composition and distance definitions can change the profiles. The low silhouette scores for k = 2 and k = 3 indicate substantial overlap. Cluster numbers are specific to each fit, and health variables used to form clusters cannot independently validate them.
 
