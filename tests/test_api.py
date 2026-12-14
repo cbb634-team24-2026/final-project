@@ -72,6 +72,9 @@ def test_missingness_filters_nulls_and_optional_diagnostics(client, monkeypatch)
 
 @pytest.mark.parametrize("outcome,diet,model,n", [
     ("phq9", False, "1A", 6064), ("general_health", False, "1B", 6064), ("phq9", True, "1C", 4793),
+    ("anxiety", False, "1D", 6064), ("obesity", False, "1E", 6064),
+    ("general_health", True, "1B_diet", 4793), ("anxiety", True, "1D_diet", 4793),
+    ("obesity", True, "1E_diet", 4793),
 ])
 def test_fast_regression_matches_saved_results(client, monkeypatch, outcome, diet, model, n):
     def no_live(*args, **kwargs):
@@ -82,15 +85,28 @@ def test_fast_regression_matches_saved_results(client, monkeypatch, outcome, die
     expected = main.read_csv(main.DATA_DIR / "analysis1_forest_results.csv")
     expected = expected.loc[expected.model.eq(model)].set_index("term")
     assert len(result["results"]) == len(expected)
+    assert not any(r["term_group"] in {"BMI", "bmi_cat"} for r in result["results"])
+    assert sum(r["core_exposure"] for r in result["results"]) == 7
+    if outcome == "obesity":
+        events = []
+        for path in main.mi_paths():
+            df = main.read_csv(path)
+            eligible = df.RIDSTATR.eq(2) & df.RIDAGEYR.ge(20)
+            if diet:
+                eligible &= df.DR1DRSTZ.eq(1) & df.DR1TKCAL.gt(0)
+            events.append(int(df.loc[eligible, "BMI"].ge(30).sum()))
+        assert result["results"][0]["events_per_imputation"] == events
     for row in result["results"]:
         assert row["N"] == n and row["N_per_imputation"] == [n] * 5
         assert row["OR"] == expected.loc[row["term"], "OR"]
     assert any(row["p_value"] is None for row in result["results"] if row["is_reference"])
 
 
-def test_live_pooling_reproduces_precomputed(client):
-    live = main.live_regression("phq9", 10, False, 20, 80, "all", main.data_signature())
-    fast = estimates(get(client, "/analysis1/regression"))
+@pytest.mark.parametrize("outcome", ["phq9", "general_health", "anxiety", "obesity"])
+def test_live_pooling_reproduces_precomputed(client, outcome):
+    live = main.live_regression(outcome, 10, False, 20, 80, "all", main.data_signature())
+    fast = estimates(get(client, "/analysis1/regression", outcome=outcome))
+    assert {r["term"] for r in live if not r["is_reference"]} == set(fast)
     for row in live:
         if not row["is_reference"]:
             for field in ["log_OR", "SE", "OR", "CI_low", "CI_high", "p_value", "FMI"]:
@@ -98,9 +114,10 @@ def test_live_pooling_reproduces_precomputed(client):
 
 
 @pytest.mark.parametrize("params", [
-    {"phq9_threshold": 12}, {"outcome": "anxiety"}, {"age_min": 30, "age_max": 60},
+    {"phq9_threshold": 12}, {"outcome": "obesity", "gender": "2"}, {"age_min": 30, "age_max": 60},
     {"gender": "1"}, {"gender": "2"}, {"phq9_threshold": 8, "include_diet": True},
-    {"outcome": "general_health", "include_diet": True},
+    {"outcome": "general_health", "include_diet": True, "age_min": 30},
+    {"outcome": "obesity", "include_diet": True, "age_max": 65},
     {"outcome": "anxiety", "age_min": 30, "age_max": 60, "gender": "2"},
 ])
 def test_live_regression_real_five_imputations(client, params):
@@ -108,6 +125,7 @@ def test_live_regression_real_five_imputations(client, params):
     assert result["mode"] == "live_rubin_pooled"
     rows = estimates(result)
     assert all(row["m"] == 5 for row in rows.values())
+    assert not any(r["term_group"] == "bmi_cat" for r in result["results"])
     assert all(0 < row["CI_low"] <= row["OR"] <= row["CI_high"] for row in rows.values())
     assert all(0 <= row["p_value"] <= 1 for row in rows.values())
     if "gender" in params:
@@ -126,7 +144,8 @@ def test_live_regression_real_five_imputations(client, params):
             mask &= data.DR1DRSTZ.eq(1) & data.DR1TKCAL.gt(0)
         data = data.loc[mask]
         outcome = params.get("outcome", "phq9")
-        positive = (data.FNQ510.isin([1, 2]) if outcome == "anxiety" else
+        positive = (data.BMI.ge(30) if outcome == "obesity" else
+                    data.FNQ510.isin([1, 2]) if outcome == "anxiety" else
                     data.general_health.isin([4, 5]) if outcome == "general_health" else
                     data[[f"DPQ{i:03d}" for i in range(10, 100, 10)]].sum(axis=1, min_count=9).ge(params.get("phq9_threshold", 10)))
         counts.append(len(data))
@@ -150,11 +169,50 @@ def test_live_cache_and_missing_one_imputation(client, monkeypatch, tmp_path):
     assert get(client, "/analysis1/regression")["mode"] == "precomputed"
 
 
-def test_mnar_full_curve_and_four_settings(client):
+def test_bmi_threshold_missingness_and_no_leakage():
+    engine = main.pipeline()
+    raw = main.read_csv(main.RAW_PATH)
+    ids = raw.index[raw.RIDSTATR.eq(2) & raw.RIDAGEYR.ge(20)][:3]
+    raw.loc[ids, "BMI"] = [29.99, 30.0, math.nan]
+    features = engine.build_analytic_features(raw)
+    assert features.loc[ids[:2], "obesity"].tolist() == [0, 1]
+    assert pd.isna(features.loc[ids[2], "obesity"])
+    with pytest.raises(ValueError, match="BMI defines obesity"):
+        engine.design_matrix(features, "obesity", adjust_bmi=True)
+    cc, x = engine.design_matrix(features, "phq9_depressed_10", strict_cc=True)
+    assert cc.BMI.isna().any() and not any("bmi" in c.lower() for c in x)
+    assert not cc.pa_repaired.any() and not cc.work_hours_fallback.any()
+
+
+@pytest.mark.parametrize("outcome", ["phq9", "general_health", "anxiety"])
+@pytest.mark.parametrize("diet", [False, True])
+def test_bmi_sensitivity_same_cohort(client, outcome, diet):
+    params = dict(outcome=outcome, include_diet=diet)
+    primary = estimates(get(client, "/analysis1/regression", **params))
+    adjusted = get(client, "/analysis1/regression", **params, adjust_bmi=True)
+    rows = estimates(adjusted)
+    assert adjusted["parameters"]["adjust_bmi"]
+    assert len(rows.keys() - primary.keys()) == 3
+    assert all(t.startswith("bmi_cat[") for t in rows.keys() - primary.keys())
+    assert {t for t,r in rows.items() if r["core_exposure"]} == set(main.pipeline().CORE)
+    assert len(main.pipeline().CORE) == 7
+    for field in ["N_per_imputation", "events_per_imputation"]:
+        assert rows["Intercept"][field] == primary["Intercept"][field]
+    live = main.live_regression(outcome, 10, diet, 20, 80, "all", main.data_signature(), True)
+    for row in live:
+        if not row["is_reference"]:
+            assert row["OR"] == pytest.approx(rows[row["term"]]["OR"])
+    subgroup = get(client, "/analysis1/regression", **params, gender="2", adjust_bmi=True)
+    assert subgroup["mode"] == "live_rubin_pooled"
+    assert "bmi_cat[Obese (>=30)]" in estimates(subgroup)
+    assert not any(r["term_group"] == "RIAGENDR" for r in subgroup["results"])
+
+
+def test_mnar_full_curve_and_five_settings(client):
     result = get(client, "/sensitivity/3a", mnar_delta=2)
-    assert set(result["available_settings"]) == {"MAR_MI", "Complete_Case", "WTMEC2YR_freq_HC0", "Exclude_pregnant"}
-    assert len(result["comparisons"]) == 100
-    assert len(result["offset_curve"]) == 90 and len(result["tipping_point"]) == 10
+    assert set(result["available_settings"]) == {"MAR_MI", "BMI_adjusted", "Complete_Case", "WTMEC2YR_freq_HC0", "Exclude_pregnant"}
+    assert len(result["comparisons"]) == 113
+    assert len(result["offset_curve"]) == 63 and len(result["tipping_point"]) == 7
     assert {row["delta"] for row in result["offset_curve"]} == set(range(-4, 5))
     assert all(row["delta"] == 2 for row in result["tipping_point"])
     sleep = next(row for row in result["tipping_point"] if row["term"] == "sleep_cat[>9h]")
@@ -162,7 +220,11 @@ def test_mnar_full_curve_and_four_settings(client):
     assert sleep["flipping_deltas"] == [-4, -3, -2, -1, 2, 3]
     for setting in result["available_settings"]:
         filtered = get(client, "/sensitivity/3a", setting=setting)
-        assert len(filtered["comparisons"]) == 25
+        assert len(filtered["comparisons"]) == (25 if setting == "BMI_adjusted" else 22)
+        assert sum(r["core_exposure"] for r in filtered["comparisons"]) == 7
+        assert any(r["term_group"] == "bmi_cat" for r in filtered["comparisons"]) == (setting == "BMI_adjusted")
+        if setting == "Complete_Case":
+            assert filtered["comparisons"][0]["N"] == 4465
         assert {row["setting"] for row in filtered["comparisons"]} == {setting}
         assert filtered["offset_curve"] == result["offset_curve"]
     fast = estimates(get(client, "/analysis1/regression"))
@@ -182,10 +244,14 @@ def test_risk_probability_ratio_and_log_odds_decomposition(client):
     beta = {k: v["log_OR"] for k, v in estimates(get(client, "/analysis1/regression")).items()}
     logit = (beta["Intercept"] + beta["RIDAGEYR_per10"] * 4.5 + beta["RIAGENDR[2]"]
              + beta["INDFMPIR"] * 2 + beta["sleep_cat[<7h]"] + beta["sedentary_hrs_day"] * 8
-             + beta["work_hours_cat[Not working]"] + beta["bmi_cat[Obese (>=30)]"])
+             + beta["work_hours_cat[Not working]"])
     assert result["predicted_probability"] == pytest.approx(1 / (1 + math.exp(-logit)))
     p, b = result["predicted_probability"], result["baseline_probability"]
     assert 0 < b < p < 1
+    assert {d["behavior"] for d in result["risk_drivers"]} == {
+        "sleep_cat", "work_hours_cat", "sedentary_hrs_day", "meets_pa_guidelines"}
+    legacy_free = {k:v for k,v in PROFILE.items() if k != "bmi"}
+    assert client.post(PREFIX + "/profile/risk-calculator", json=legacy_free).json() == result
     assert result["relative_risk_ratio"] == pytest.approx(p / b)
     assert sum(d["log_odds_increment"] for d in result["risk_drivers"]) == pytest.approx(
         math.log(p / (1 - p)) - math.log(b / (1 - b)))
@@ -197,8 +263,8 @@ def test_risk_probability_ratio_and_log_odds_decomposition(client):
 
 @pytest.mark.parametrize("updates,term", [
     ({"sleep_hrs": 7}, None), ({"sleep_hrs": 9}, None), ({"sleep_hrs": 9.1}, "sleep_cat[>9h]"),
-    ({"bmi": 18.4}, "bmi_cat[Underweight (<18.5)]"), ({"bmi": 18.5}, None),
-    ({"bmi": 25}, "bmi_cat[Overweight (25-29.9)]"), ({"bmi": 30}, "bmi_cat[Obese (>=30)]"),
+    ({"bmi": 18.4}, None), ({"bmi": 18.5}, None),
+    ({"bmi": 25}, None), ({"bmi": 30}, None),
     ({"mvpa_min_wk": 150}, None), ({"mvpa_min_wk": 149}, "meets_pa_guidelines"),
     ({"work_status": "Part-time"}, "work_hours_cat[Part-time (<35h)]"),
     ({"work_status": "Overwork"}, "work_hours_cat[Overwork (>45h)]"),
@@ -216,6 +282,8 @@ def test_risk_category_boundaries(client, updates, term):
 
 @pytest.mark.parametrize("route,params", [
     ("/analysis1/regression", {"outcome": "invalid"}),
+    ("/analysis1/regression", {"outcome": "obesity", "adjust_bmi": True}),
+    ("/analysis1/regression", {"outcome": "obesity", "gender": "2", "adjust_bmi": True}),
     ("/analysis1/regression", {"phq9_threshold": 4}),
     ("/analysis1/regression", {"phq9_threshold": 16}),
     ("/analysis1/regression", {"age_min": 19}),
@@ -381,6 +449,8 @@ def test_overview_funnel_dictionary_and_json(client):
     assert {r["parent"] for r in result["cohort_funnel"][2:]} == {"adult"}
     variables = result["variables"]
     assert len(variables) == len({v["code"] for v in variables}) == 23
+    bmi = next(v for v in variables if v["code"] == "BMI")
+    assert bmi["analytic_role"] == "Health Outcome" and "≥30" in bmi["unit_or_coding"]
     assert len(result["modules"]) == 9
     assert {v["module"] for v in variables} == {m["code"] for m in result["modules"]}
     assert {v["domain"] for v in variables} == {"Lifestyle", "Demographics", "Health & Psych"}

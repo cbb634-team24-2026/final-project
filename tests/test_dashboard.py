@@ -84,7 +84,7 @@ def test_documented_analysis_order_and_integrated_clustering():
         "6.1.3 Sensitivity & MNAR Tipping-Point Analysis",
         "6.2 Analysis 2: Multivariable Logistic Regression",
         "6.2.1 Analytic Cohort & Lifestyle Feature Engineering",
-        "6.2.2 Core Models & Rubin-Pooled Results (Models 1A, 1B, 1C)",
+        "6.2.2 Four Health Outcomes and Rubin-Pooled Results",
         "6.2.3 Interactive Threshold & Subgroup Extensions (via API)",
         "6.3 Analysis 3: K-Means Lifestyle Clustering & Risk Profiling",
     ]
@@ -123,7 +123,7 @@ def assert_mnar_shift(at, delta):
     assert pin.proto.component_name == "mnar_delta_pin"
     assert json.loads(pin.proto.json)["delta"] == delta
     table = next(t.value for t in mi.dataframe if "Significance Flip" in t.value)
-    assert len(table) == 10 and set(table.Shift) == {delta}
+    assert len(table) == 7 and set(table.Shift) == {delta}
 
 
 def test_live_tabs_and_analysis_controls(monkeypatch):
@@ -145,11 +145,11 @@ def test_live_tabs_and_analysis_controls(monkeypatch):
     assert not mi.toggle
     assert not mi.metric and not mi.slider and not mi.multiselect
     assert at.session_state["mnar_delta"] == 0
-    assert len(mi.checkbox) == 11 and all(box.value for box in mi.checkbox)
+    assert len(mi.checkbox) == 8 and all(box.value for box in mi.checkbox)
     assert mi.checkbox[0].label == "Select all"
     assert {"Sleep | <7 h", "Sleep | >9 h"} <= {box.label for box in mi.checkbox}
     assert mi.selectbox(key="setting").value == "all"
-    assert regression.selectbox(key="outcome").options == ["Depression PHQ-9", "Poor General Health", "Anxiety"]
+    assert regression.selectbox(key="outcome").options == ["Depression PHQ-9", "Poor General Health", "Anxiety", "Obesity (BMI ≥ 30)"]
     assert clusters.subheader[0].value == "Lifestyle Phenotype Clustering"
     assert not clusters.get("form") and not clusters.button and not clusters.number_input
     assert [w.key for w in clusters.selectbox] == ["cluster_mode", "cluster_weighting"]
@@ -183,9 +183,9 @@ def test_live_tabs_and_analysis_controls(monkeypatch):
     assert at.slider(key="threshold").disabled
     reg_calls = [call for call in calls if call[1].endswith("/analysis1/regression")]
     subgroup = [kwargs["params"] for _, _, kwargs in reg_calls if kwargs["params"]["gender"] == "2"]
-    assert len(subgroup) == 3
+    assert len(subgroup) == 4
     assert {q["outcome"]: q["phq9_threshold"] for q in subgroup} == {
-        "phq9": 12, "general_health": 10, "anxiety": 10}
+        "phq9": 12, "general_health": 10, "anxiety": 10, "obesity": 10}
     assert all((q["age_min"], q["age_max"], q["include_diet"]) == (30, 60, False) for q in subgroup)
     text = regression_text(at)
     assert "Anxiety frequency = Daily or Weekly" in text and "Age 30–60" in text
@@ -230,17 +230,17 @@ def test_regression_specification_views_and_coefficients(monkeypatch, payloads):
     reg = at.tabs[2]
     assert [h.value for h in reg.subheader] == [
         "Model Specification & Analytical Framework", "Lifestyle Associations",
-        "Cross-Outcome Comparison (All 3 Health Outcomes)"]
+        "Cross-Outcome Comparison (All 4 Health Outcomes)"]
     assert "logit" in reg.latex[0].value and "covariates" in reg.latex[0].value
     text = regression_text(at)
     for label in ["Multivariable Logistic Regression", "Rubin's Rules", "m = 5", "PHQ-9 total score ≥ 10",
                   "Age 20–80", "Gender: All", "Sleep: 7–9 h", "Work: Full-time 35–45 h",
-                  "BMI: Normal 18.5–24.9", "Activity: <150 min/wk", "Gender · Race/Ethnicity"]:
+                  "Activity: <150 min/wk", "Gender · Race/Ethnicity"]:
         assert label in text
     assert "Total sugars" not in text
-    assert reg.radio(key="reg_view").value == "Core Lifestyle Exposures (10)"
-    assert len(queries) == 3
-    assert len(regression_charts(at)[0]["layout"]["yaxis"]["categoryarray"]) == 10
+    assert reg.radio(key="reg_view").value == "Core Lifestyle Exposures (7)"
+    assert len(queries) == 4
+    assert len(regression_charts(at)[0]["layout"]["yaxis"]["categoryarray"]) == 7
     source = payloads["/analysis1/regression"]["results"]
     table = reg.expander[0].dataframe[0]
     assert table.value.columns[:4].tolist() == ["Variable", "OR (95% CI)", "p-value", "FMI (%)"]
@@ -249,21 +249,21 @@ def test_regression_specification_views_and_coefficients(monkeypatch, payloads):
     estimate = next(r for r in source if r["term"] == "sleep_cat[<7h]")
     assert row["FMI (%)"] == pytest.approx(100 * estimate["FMI"])
     assert row["OR (95% CI)"] == f"{estimate['OR']:.2f} ({estimate['CI_low']:.2f}–{estimate['CI_high']:.2f})"
-    assert (table.value["OR (95% CI)"] == "Reference").sum() == 7
+    assert (table.value["OR (95% CI)"] == "Reference").sum() == 6
     styler = getattr(table.proto, "arrow_data", table.proto).styler
     assert "#e7f3ef" in styler.styles.lower()
     assert f"{estimate['p_value']:.1e}".encode() in styler.display_values
     assert f"{estimate['FMI'] * 100:.1f}%".encode() in styler.display_values
     at.radio(key="reg_view").set_value("Adjusted Covariates").run()
     assert_healthy(at)
-    assert len(queries) == 3  # Changing the view reuses the cached models.
+    assert len(queries) == 4  # Changing the view reuses the cached models.
     main, comparison = regression_charts(at)
     terms = {r["term"] for r in source if not r["is_reference"] and not r["core_exposure"] and r["term"] != "Intercept"}
     hover = [row[0] for trace in main["data"] for row in trace["customdata"]]
     assert len(hover) == len(terms) == 14
     assert all(any(f"Variable: {code}</span>" in h for h in hover) for code in terms)
     assert "Gender · Female" in main["layout"]["yaxis"]["categoryarray"]
-    assert len(comparison["data"]) == 3
+    assert len(comparison["data"]) == 4
     at.selectbox(key="outcome").set_value("general_health")
     at.selectbox(key="reg_gender").set_value("1")
     at.checkbox(key="diet").check().run()
@@ -272,12 +272,40 @@ def test_regression_specification_views_and_coefficients(monkeypatch, payloads):
     assert "Self-rated general health = Fair or Poor" in text
     assert "Gender excluded (stratified)" in text and "Gender: Male" in text
     assert "Total sugars (% kcal)" in text and "Dietary fiber density" in text
-    assert len(queries) == 6 and all(q["include_diet"] and q["gender"] == "1" for q in queries[-3:])
+    assert len(queries) == 8 and all(q["include_diet"] and q["gender"] == "1" for q in queries[-4:])
     labels = regression_charts(at)[0]["layout"]["yaxis"]["categoryarray"]
     assert len(labels) == 15 and not any("Gender" in label for label in labels)
     assert any("Total sugars" in label for label in labels)
     assert any("Dietary fiber" in label for label in labels)
     assert not at.tabs[2].dataframe[0].value.Variable.str.contains("RIAGENDR").any()
+
+
+def test_obesity_and_bmi_sensitivity_views():
+    at = AppTest.from_file(str(APP), default_timeout=90).run()
+    at.selectbox(key="outcome").set_value("general_health").run()
+    assert_healthy(at)
+    assert "BMI: Normal" not in regression_text(at)
+    at.checkbox(key="reg_bmi_check").check().run()
+    assert_healthy(at)
+    table = at.tabs[2].dataframe[1].value
+    assert len(table) == 7 and not table.Exposure.str.contains("bmi_cat").any()
+    assert table["Primary OR (95% CI)"].ne(table["BMI-adjusted OR (95% CI)"]).any()
+    at.selectbox(key="outcome").set_value("obesity").run()
+    assert_healthy(at)
+    assert "BMI ≥ 30 kg/m²" in regression_text(at)
+    assert at.slider(key="threshold").disabled
+    assert metrics(at)["Mean Events"] == "2,508.2"
+    assert not any(box.key == "reg_bmi_check" for box in at.tabs[2].checkbox)
+    assert not at.tabs[2].dataframe[0].value.Variable.str.contains("bmi_cat").any()
+    at.checkbox(key="diet").check().run()
+    assert_healthy(at)
+    assert metrics(at)["Analytic N"] == "4,793"
+    assert "Total sugars" in regression_text(at)
+    at.selectbox(key="setting").set_value("BMI_adjusted").run()
+    assert_healthy(at)
+    forest = json.loads(at.tabs[1].get("plotly_chart")[0].proto.spec)
+    assert len(forest["layout"]["yaxis"]["categoryarray"]) == 7
+    assert [a["text"] for a in forest["layout"]["annotations"]] == ["BMI-adjusted"]
 
 
 def test_cross_outcome_estimates_and_alignment():
@@ -287,22 +315,22 @@ def test_cross_outcome_estimates_and_alignment():
     assert chart["layout"]["xaxis"]["type"] == "log"
     assert any(shape["x0"] == shape["x1"] == 1 and shape["line"]["dash"] == "dash"
                for shape in chart["layout"]["shapes"] if shape["type"] == "line")
-    assert len(chart["layout"]["yaxis"]["ticktext"]) == 10
+    assert len(chart["layout"]["yaxis"]["ticktext"]) == 7
     traces = chart["data"]
     assert [trace["name"] for trace in traces] == [
-        "Depression (PHQ-9 ≥ 10)", "Fair / Poor General Health", "Frequent Anxiety (Daily / Weekly)"]
-    assert len({trace["marker"]["color"] for trace in traces}) == 3
-    assert len({y for trace in traces for y in trace["y"]}) == 30
-    for outcome, trace in zip(["phq9", "general_health", "anxiety"], traces):
+        "Depression (PHQ-9 ≥ 10)", "Fair / Poor General Health", "Frequent Anxiety (Daily / Weekly)", "Obesity (BMI ≥ 30)"]
+    assert len({trace["marker"]["color"] for trace in traces}) == 4
+    assert len({y for trace in traces for y in trace["y"]}) == 28
+    for outcome, trace in zip(["phq9", "general_health", "anxiety", "obesity"], traces):
         response = httpx.get(BASE + "/analysis1/regression", params={"outcome": outcome}, timeout=90)
         response.raise_for_status()
         estimates = [r for r in response.json()["results"] if r["core_exposure"]]
-        assert len(trace["x"]) == len(estimates) == 10
-        assert [round(y) for y in trace["y"]] == list(range(10))
+        assert len(trace["x"]) == len(estimates) == 7
+        assert [round(y) for y in trace["y"]] == list(range(7))
         assert trace["x"] == pytest.approx([r["OR"] for r in estimates])
         assert trace["error_x"]["array"] == pytest.approx([r["CI_high"] - r["OR"] for r in estimates])
         assert trace["error_x"]["arrayminus"] == pytest.approx([r["OR"] - r["CI_low"] for r in estimates])
-    assert "**3** exposure terms are associated with higher odds and **1** with lower odds" in regression_text(at)
+    assert "**2** exposure terms are associated with higher odds and **1** with lower odds" in regression_text(at)
 
 
 def test_unavailable_comparison_preserves_selected_model(monkeypatch, payloads):
@@ -316,7 +344,7 @@ def test_unavailable_comparison_preserves_selected_model(monkeypatch, payloads):
     assert_healthy(at)
     assert any("Insufficient anxiety events" in warning.value for warning in at.tabs[2].warning)
     assert len(regression_charts(at)) == 1 and len(at.tabs[2].dataframe) == 1
-    assert "across all three outcomes" not in regression_text(at)
+    assert "across all four outcomes" not in regression_text(at)
 
 
 def test_disconnected_backend_is_friendly(monkeypatch):
@@ -393,11 +421,11 @@ def test_sensitivity_charts_and_collapsed_diagnostics(payloads):
     mi = at.tabs[1]
     forest, curve = [json.loads(chart.proto.spec) for chart in mi.get("plotly_chart")]
     assert {a["text"] for a in forest["layout"]["annotations"]} == {
-        "MAR (MI)", "Complete Case", "Weighted (HC0)", "Exclude Pregnant"}
+        "MAR (MI)", "BMI-adjusted", "Complete Case", "Weighted (HC0)", "Exclude Pregnant"}
     assert all("error_x" in trace for trace in forest["data"])
     assert curve["layout"]["xaxis"]["title"]["text"] == "MNAR Shift (δ)"
     assert curve["layout"]["yaxis"]["title"]["text"] == "p-value"
-    assert len(curve["data"]) == 10
+    assert len(curve["data"]) == 7
     assert all("markers" in trace["mode"] for trace in curve["data"])
     assert curve["layout"]["clickmode"] == "event+select"
     chart = mi.get("plotly_chart")[1]
@@ -448,9 +476,9 @@ def test_mnar_exposure_selection_and_shift_persistence():
     sleep.uncheck().run()
     assert_healthy(at)
     mi = at.tabs[1]
-    assert not mi.checkbox[0].value and sum(box.value for box in mi.checkbox[1:]) == 9
+    assert not mi.checkbox[0].value and sum(box.value for box in mi.checkbox[1:]) == 6
     traces = json.loads(mi.get("plotly_chart")[1].proto.spec)["data"]
-    assert len(traces) == 9 and sleep.label not in {trace["name"] for trace in traces}
+    assert len(traces) == 6 and sleep.label not in {trace["name"] for trace in traces}
     assert_mnar_shift(at, -3)
     at.checkbox(key=sleep.key).check().run()
     assert all(box.value for box in at.tabs[1].checkbox)
