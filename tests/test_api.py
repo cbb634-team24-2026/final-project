@@ -247,5 +247,210 @@ def test_cors_and_openapi(client):
     assert response.headers["access-control-allow-origin"] == "*"
     assert "access-control-allow-credentials" not in response.headers
     spec = client.get("/openapi.json").json()
-    assert len(spec["paths"]) == 5
+    assert len(spec["paths"]) == 7
     assert all("200" in operation["responses"] for path in spec["paths"].values() for operation in path.values())
+
+
+def test_clustering_default_contract_and_saved_results(client):
+    result = get(client, "/clustering/profiles")
+    assert result["execution_mode"] == "precomputed"
+    assert result["parameters"] == dict(mode="lifestyle", k=3, weighting="equal_feature")
+    assert result["metrics"]["n_samples"] == 4667
+    assert result["metrics"]["silhouette"] == pytest.approx(.1141494273469922)
+    assert result["metrics"]["min_cluster_n"] == 977
+    assert len(result["heatmap"]) == 30 and len(result["table1"]) > 100
+    assert sum(c["n"] for c in result["clusters"]) == 4667
+    assert sum(c["cluster_share_pct"] for c in result["clusters"]) == pytest.approx(100)
+    pca = result["pca"]
+    assert len(pca["centers"]) == 3 and 3 <= len(pca["points"]) <= 1200
+    assert 0 < sum(pca["variance_ratio"]) <= 1
+    assert {p["cluster"] for p in pca["points"]} == {1, 2, 3}
+    assert all(set(p) == {"pc1", "pc2", "cluster"} for p in pca["points"])
+    assert [row["k"] for row in result["k_evaluation"]] == list(range(2, 9))
+    assert len(result["weighting_comparison"]) == 9
+    raw = pd.read_csv(main.CLUSTER_DIR / "outputs" / "cluster_continuous_summary.csv")
+    for cell in result["heatmap"]:
+        row = raw.loc[raw.variable.eq(cell["variable"]) & raw.group.eq(f"Cluster {cell['cluster']}")].iloc[0]
+        assert cell["mean"] == pytest.approx(row["mean"])
+        assert cell["median"] == pytest.approx(row["median"])
+    assert all(row["bh_q_value"] is not None for row in result["external_summary"])
+
+
+@pytest.mark.parametrize("mode,k,weighting,n,dimensions", [
+    ("lifestyle", 2, "equal_group", 4667, 10),
+    ("lifestyle_demo", 3, "lifestyle_focused", 4133, 27),
+    ("all", 4, "equal_feature", 3743, 32),
+])
+def test_clustering_live_roles_and_cache(client, monkeypatch, mode, k, weighting, n, dimensions):
+    params = dict(mode=mode, k=k, weighting=weighting)
+    result = get(client, "/clustering/profiles", **params)
+    assert result["execution_mode"] == "live"
+    assert result["parameters"] == params
+    assert result["metrics"]["n_samples"] == n
+    assert result["metrics"]["n_encoded_features"] == dimensions
+    assert len(result["pca"]["centers"]) == k
+    assert {row["k"] for row in result["weighting_comparison"]} == {k}
+    for row in result["external_summary"]:
+        if row["used_for_clustering"]:
+            assert row["test"] is None and row["p_value"] is None and row["bh_q_value"] is None
+    if mode == "all":
+        assert not any(row["role"] == "external" for row in result["table1"])
+        assert all(row["p_value"] is None for row in result["table1"])
+    engine = main.clustering_inputs(main.clustering_signature())[0]
+    def no_repeat(*args, **kwargs):
+        raise AssertionError("Repeated request must not read or refit")
+    monkeypatch.setattr(engine, "run_clustering", no_repeat)
+    monkeypatch.setattr(engine, "load_clustering_data", no_repeat)
+    assert get(client, "/clustering/profiles", **params) == result
+
+
+@pytest.mark.parametrize("params", [{"mode": "bad"}, {"k": 1}, {"k": 9}, {"weighting": "bad"}])
+def test_clustering_invalid_queries(client, params):
+    assert client.get(PREFIX + "/clustering/profiles", params=params).status_code == 422
+
+
+def test_clustering_unavailable_preserves_health_and_risk(client, monkeypatch, tmp_path):
+    original = get(client, "/health")
+    monkeypatch.setattr(main, "CLUSTER_DIR", tmp_path)
+    response = client.get(PREFIX + "/clustering/profiles")
+    assert response.status_code == 503 and "Clustering requires" in response.json()["detail"]
+    assert get(client, "/health") == original
+    response = client.post(PREFIX + "/profile/risk-calculator", json=PROFILE)
+    assert response.status_code == 200 and response.json()["matched_cluster"] is None
+
+
+@pytest.mark.parametrize("work,hours", [("Not working", 0), ("Part-time", 20), ("Full-time", 40), ("Overwork", 50)])
+def test_risk_match_uses_training_space(client, work, hours):
+    import numpy as np
+    profile = {**PROFILE, "work_status": work}
+    response = client.post(PREFIX + "/profile/risk-calculator", json=profile)
+    assert response.status_code == 200
+    match = response.json()["matched_cluster"]
+    signature = main.clustering_signature()
+    engine, _, logs, _ = main.clustering_inputs(signature)
+    data, model, _, X = main.clustering_fit(signature)
+    training = data[engine.lifestyle_cols].astype(float).copy()
+    person = training.median()
+    person.update(pd.Series(dict(sleep_avg_hrs=6, sedentary_hrs_day=8, mvpa_min_wk=30, work_hours_wk=hours)))
+    for column in training:
+        if column in logs:
+            training[column] = np.log1p(training[column])
+            person[column] = np.log1p(person[column])
+    standardized = (person - training.mean()) / training.std(ddof=0)
+    expected = int(np.linalg.norm(model.cluster_centers_ - standardized.to_numpy(), axis=1).argmin()) + 1
+    assert match["cluster_id"] == expected
+    assert match["cluster_share_pct"] == pytest.approx(100 * data.cluster.eq(expected - 1).mean())
+    assert match["label"] and match["description"]
+
+
+def test_clustering_nonfinite_values_become_null(client, monkeypatch):
+    import numpy as np
+    engine = main.clustering_inputs(main.clustering_signature())[0]
+    original = engine.external_difference_tests
+    def nonfinite(*args, **kwargs):
+        table = original(*args, **kwargs)
+        table.loc[:, "p_value"] = np.inf
+        table.loc[:, "bh_q_value"] = np.nan
+        return table
+    main.clustering_payload.cache_clear()
+    monkeypatch.setattr(engine, "external_difference_tests", nonfinite)
+    try:
+        result = get(client, "/clustering/profiles")
+        assert all(row["p_value"] is None and row["bh_q_value"] is None for row in result["external_summary"])
+        assert all(row["p_value"] is None for row in result["table1"])
+    finally:
+        main.clustering_payload.cache_clear()
+
+
+def test_clustering_without_precomputed_artifacts(client, monkeypatch):
+    monkeypatch.setattr(main, "artifact_signature", lambda: ())
+    result = get(client, "/clustering/profiles")
+    assert result["execution_mode"] == "live"
+    assert len(result["k_evaluation"]) == 7
+    assert len(result["weighting_comparison"]) == 9
+    assert result["metrics"]["n_samples"] == 4667
+
+
+def test_overview_funnel_dictionary_and_json(client):
+    result = get(client, "/overview")
+    assert result["cohort_n"] == 6064 and result["total_n"] == 11933
+    assert [r["n"] for r in result["cohort_funnel"]] == [11933, 6064, 4793, 4667, 3743]
+    assert [r["pct_of_baseline"] for r in result["cohort_funnel"]] == pytest.approx(
+        [100*n/6064 for n in [11933,6064,4793,4667,3743]])
+    assert result["cohort_funnel"][0]["pct_of_baseline"] > 100
+    assert {r["parent"] for r in result["cohort_funnel"][2:]} == {"adult"}
+    variables = result["variables"]
+    assert len(variables) == len({v["code"] for v in variables}) == 23
+    assert len(result["modules"]) == 9
+    assert {v["module"] for v in variables} == {m["code"] for m in result["modules"]}
+    assert {v["domain"] for v in variables} == {"Lifestyle", "Demographics", "Health & Psych"}
+    assert all(v["display_name"] == f"{v['label']} ({v['code']})" and v["unit_or_coding"] for v in variables)
+    assert result["variable_labels"]["INDFMPIR"] == "Income-to-poverty ratio"
+
+
+def test_overview_completeness_denominators_and_structural_zeros(client):
+    result = get(client, "/overview")
+    signature = main.clustering_signature()
+    engine, data, _, _ = main.clustering_inputs(signature)
+    rows = {r["code"]: r for r in result["completeness_by_variable"]}
+    assert len(rows) == 23
+    for row in rows.values():
+        assert row["total_n"] == 6064
+        assert sum(row[k+"_n"] for k in ["observed", "structural_skip", "true_missing"]) == row["total_n"]
+        assert sum(row[k+"_pct"] for k in ["observed", "structural_skip", "true_missing"]) == pytest.approx(100)
+        assert row["observed_n"] == int(data[row["code"]].notna().sum())
+    assert rows["work_hours_wk"]["structural_skip_n"] == 0
+    assert rows["anxiety_intensity"]["structural_skip_n"] == 0
+    assert data.loc[data.OCD150.isin([2,3,4]), "work_hours_wk"].eq(0).all()
+    assert data.loc[data.FNQ510.eq(5), "anxiety_intensity"].eq(0).all()
+    assert rows["energy_kcal"]["structural_skip_n"] == int((data.DR1DRSTZ.notna() & ~data.valid_diet).sum())
+    for module in result["completeness_by_module"]:
+        selected = [r for r in rows.values() if r["module"] == module["module"]]
+        assert module["n_features"] == len(selected)
+        assert module["total_n"] == 6064 * len(selected)
+        for key in ["observed_n", "structural_skip_n", "true_missing_n"]:
+            assert module[key] == sum(r[key] for r in selected)
+
+
+def test_overview_histograms_match_raw_scale(client):
+    import numpy as np
+    data = main.clustering_inputs(main.clustering_signature())[1]
+    result = get(client, "/overview")
+    expected = {"sleep_avg_hrs":[7,9], "mvpa_min_wk":[150], "sedentary_hrs_day":[],
+                "work_hours_wk":[35,45], "phq9_score":[10], "BMI":[25,30]}
+    assert len(result["distributions"]) == 6
+    for dist in result["distributions"]:
+        raw = data[dist["code"]].dropna().astype(float)
+        assert dist["thresholds"] == expected[dist["code"]]
+        assert dist["n_observed"] == sum(dist["counts"]) == len(raw)
+        assert dist["n_missing"] == 6064-len(raw)
+        assert len(dist["bin_edges"]) == len(dist["counts"])+1
+        assert np.diff(dist["bin_edges"]).min() > 0
+        assert np.histogram(raw, bins=dist["bin_edges"])[0].tolist() == dist["counts"]
+        assert dist["median"] == pytest.approx(raw.median())
+        assert dist["q1"] == pytest.approx(raw.quantile(.25))
+        assert dist["q3"] == pytest.approx(raw.quantile(.75))
+        assert dist["skewness"] == pytest.approx(raw.skew())
+    assert next(d for d in result["distributions"] if d["code"] == "mvpa_min_wk")["clustering_transform"] == "log1p"
+
+
+def test_overview_cache_and_unavailable_data(client, monkeypatch, tmp_path):
+    result = get(client, "/overview")
+    def no_read(*args, **kwargs):
+        raise AssertionError("Overview cache should not reread or recompute")
+    monkeypatch.setattr(main, "read_csv", no_read)
+    monkeypatch.setattr(main, "build_overview", no_read)
+    assert get(client, "/overview") == result
+    monkeypatch.setattr(main, "CLUSTER_DIR", tmp_path)
+    assert client.get(PREFIX + "/overview").status_code == 503
+
+
+@pytest.mark.parametrize("nonfinite", [float("nan"), float("inf"), float("-inf")])
+def test_overview_nonfinite_summaries_are_null(client, monkeypatch, nonfinite):
+    main.overview_payload.cache_clear()
+    monkeypatch.setattr(pd.Series, "skew", lambda *args, **kwargs: nonfinite)
+    try:
+        result = get(client, "/overview")
+        assert all(d["skewness"] is None for d in result["distributions"])
+    finally:
+        main.overview_payload.cache_clear()
