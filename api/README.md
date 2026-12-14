@@ -1,9 +1,8 @@
 # NHANES analysis API
 
-Run from the project directory containing `api/` and `missing-mechanism/`:
+Follow the [data preparation steps](../README.md#2-repository-structure--quick-start) first. The full test suite needs the cleaned CSV and five imputed datasets. Run from the project root in the environment created during setup.
 
 ```sh
-python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements-api.txt
 pytest tests/test_api.py
@@ -19,10 +18,12 @@ and [CORS](https://fastapi.tiangolo.com/tutorial/cors/) documentation.
 | Method and route (prefix `/api/v1`) | Parameters / request | Response |
 | --- | --- | --- |
 | GET `/health` | None | `status`, `precomputed_ready`, `live_recompute_available`, `cohort_n` |
+| GET `/overview` | None | Adult cohorts, 23 features, completeness and six distributions |
+| GET `/clustering/profiles` | `mode=lifestyle`, `k=3`, `weighting=equal_feature` | Cluster shares, raw summaries, standardized means, PCA, external tests, model comparisons and Table 1 |
 | GET `/missingness` | `module=null`, `include_imputation_diag=true` | `breakdown`, `mechanism_tests`, `imputation_diagnostics` |
 | GET `/analysis1/regression` | `outcome=phq9`, `phq9_threshold=10`, `include_diet=false`, `age_min=20`, `age_max=80`, `gender=all` | `mode`, `model`, `parameters`, `results`, `omitted_terms` |
 | GET `/sensitivity/3a` | `setting=null`, `mnar_delta=0` | `available_settings`, `comparisons`, selected `tipping_point`, full `offset_curve` |
-| POST `/profile/risk-calculator` | All eight fields in the example below | `predicted_probability`, `baseline_probability`, `relative_risk_ratio`, `risk_drivers`, `baseline_profile`, `assumed_covariates`, `interpretation` |
+| POST `/profile/risk-calculator` | All eight fields in the example below | `predicted_probability`, `baseline_probability`, `relative_risk_ratio`, `risk_drivers`, `baseline_profile`, `assumed_covariates`, `interpretation`, `model`, `matched_cluster` |
 
 ```sh
 curl http://127.0.0.1:8000/api/v1/health
@@ -109,21 +110,69 @@ or unidentified model requests return 422. Missing data return 503 with a
 `detail` explaining which files are needed. FastAPI's input validation errors
 use its standard list-valued `detail`; application errors use string `detail`.
 
-`tests/test_api.py` exercises all five endpoints with the actual project CSVs,
+`tests/test_api.py` exercises all seven endpoints with the actual project CSVs,
 including real five-imputation fits, agreement with saved Rubin estimates,
 independent event counts, both gender subgroups, caching, missing data, MNAR
 curves, risk arithmetic/category boundaries, validation, CORS, and OpenAPI.
 A before/after SHA256 check verifies that source CSVs remain unchanged.
 
-Verified on 2026-12-13 with Python 3.12.6: **51 tests passed**. This includes
-recomputing the baseline five-imputation model and checking its estimates
-against the existing CSVs (relative tolerance 1e-7, absolute tolerance 1e-9).
-The isolated `.venv` uses FastAPI 0.168.0, Pydantic 2.14.4, pandas 2.3.3,
-statsmodels 0.15.0, and pytest 9.2.0. Starlette 1.10.0 emits an upstream
-deprecation warning for TestClient's HTTPX transport; the tests pass with it.
+Verified on 2026-12-13 with Python 3.12.6: **107 tests passed with warnings
+as errors** across API, dashboard and clustering tests:
+
+```sh
+pytest -q -W error tests cluster-analysis/test_clustering.py
+```
+
+This includes real MI regression, all clustering feature sets and weighting
+strategies, external-test roles, cache reuse, strict JSON, nearest-center
+matching and graceful fallback. Starlette's supported `httpx2` TestClient
+transport is included in `requirements-api.txt`; the frontend continues to use
+`httpx` exclusively.
 
 AI assistance: Codex implemented the API, request/response models, tests, and
 this operational documentation from the user's architecture. Automated checks
 are assistant-run; no independent student review or understanding is claimed.
 The student should verify the baseline/reference assumptions and be able to
 explain the feature definitions, subgroup handling, and pooling before defense.
+
+
+## Clustering profiles and lifestyle matching
+
+`GET /api/v1/clustering/profiles` accepts `mode=lifestyle|lifestyle_demo|all`,
+`k=2..8`, and `weighting=equal_feature|equal_group|lifestyle_focused`.
+`ClusteringResponse` supplies metrics, original-scale profile cells with z means,
+PCA variance, centers, up to 1,200 sampled points, external summaries, k evaluation,
+nine weighting comparisons, and Table 1. The dashboard uses `clusters` and `heatmap` from this response for its baseline and exploratory cards. All missing/nonfinite numbers become null.
+
+The backend dynamically loads `cluster-analysis/clustering.py` and caches data,
+fits, evaluation grids and responses by file signatures and parameters. Computation
+uses `FIT_LOCK` and one numerical thread. Validated default aggregate evaluations
+are reused (`execution_mode=precomputed`), with one cached fit supplying PCA and
+risk matching; other configurations use `live`. The k evaluation always uses the
+lifestyle/equal-feature model; weighting comparisons use the requested k.
+
+These are complete-case, unweighted exploratory fits, separate from the MI
+regression pipeline. External tests exclude every selected clustering input;
+BH adjustment covers the remaining external variables. In `all` mode, health
+and demographics receive no external p-values.
+
+`RiskResponse.matched_cluster` defaults to null and adds a nearest-centroid match
+when clustering is available. Primary-model log transforms and fitted scalers
+are retained. Sleep, activity, sedentary time and mapped work hours (0/20/40/50)
+replace training medians; the other six lifestyle features retain their medians.
+Matching does not alter the regression probability. Missing clustering assets
+return 503 on the clustering route but do not disable the existing calculator
+or change `/health` fields.
+
+
+## Overview
+
+`GET /api/v1/overview` returns `OverviewResponse`: cohort counts, 23 variables,
+nine modules, module/feature completeness, and six baseline histograms with
+quartiles, skewness and reference thresholds. File-signature-aware `lru_cache`
+reuses the existing analytic-feature dataset without fitting K-Means. Numeric
+summary records use the same nonfinite-to-null cleaning as other endpoints.
+Completeness is evaluated on the adult, derived-feature matrix; module counts
+are person-feature cells and recoded structural zeros are observed. Reliable
+recall ineligibility is structural unavailability; unknown/invalid inputs
+remain residual missingness. The original health response is unchanged.
