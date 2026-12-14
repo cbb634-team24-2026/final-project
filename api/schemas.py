@@ -97,7 +97,71 @@ class RiskResponse(BaseModel):
     baseline_profile: RiskProfile
     assumed_covariates: dict[str, int]
     interpretation: str
+    matched_cluster: dict[str, JsonValue] | None = None
 
 
 class ErrorResponse(BaseModel):
     detail: str
+
+
+ClusteringMode = Literal["lifestyle", "lifestyle_demo", "all"]
+ClusteringWeighting = Literal["equal_feature", "equal_group", "lifestyle_focused"]
+
+
+class ClusteringParameters(BaseModel):
+    mode: ClusteringMode = "lifestyle"
+    k: int = Field(3, ge=2, le=8)
+    weighting: ClusteringWeighting = "equal_feature"
+
+
+class ClusteringMetrics(BaseModel):
+    n_samples: int
+    retention_pct: float | None
+    n_encoded_features: int
+    inertia: float | None
+    silhouette: float | None
+    calinski_harabasz: float | None
+    min_cluster_n: int
+
+
+class ClusteringPCA(BaseModel):
+    variance_ratio: list[float | None]
+    centers: list[dict[str, JsonValue]]
+    points: list[dict[str, JsonValue]]
+
+
+class ClusteringResponse(BaseModel):
+    execution_mode: Literal["precomputed", "live"]
+    parameters: ClusteringParameters
+    metrics: ClusteringMetrics
+    heatmap: list[dict[str, JsonValue]]
+    pca: ClusteringPCA
+    external_summary: list[dict[str, JsonValue]]
+    k_evaluation: list[dict[str, JsonValue]]
+    weighting_comparison: list[dict[str, JsonValue]]
+    table1: list[dict[str, JsonValue]]
+    clusters: list[dict[str, JsonValue]] = Field(default_factory=list)
+
+
+class OverviewVariable(BaseModel):
+    code: str
+    label: str
+    display_name: str
+    module: str
+    domain: Literal["Lifestyle", "Demographics", "Health & Psych"]
+    analytic_role: Literal["Core Exposure", "Covariate", "Health Outcome"]
+    unit_or_coding: str
+
+
+class OverviewResponse(BaseModel):
+    cohort_n: int
+    total_n: int
+    cohort_funnel: list[dict[str, JsonValue]]
+    variables: list[OverviewVariable]
+    modules: list[dict[str, str]]
+    variable_labels: dict[str, str]
+    completeness_by_module: list[dict[str, JsonValue]]
+    completeness_by_variable: list[dict[str, JsonValue]]
+    distributions: list[dict[str, JsonValue]]
+    completeness_basis: str
+    funnel_note: str
