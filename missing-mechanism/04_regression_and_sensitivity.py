@@ -36,8 +36,17 @@ CATEGORIES = {
 }
 CONTINUOUS = ["sedentary_hrs_day", "meets_pa_guidelines", "RIDAGEYR_per10", "INDFMPIR"]
 DIET_TERMS = ["sugar_kcal_pct_per10", "fiber_per_1000kcal_per5"]
-CORE = [f"{col}[{cat}]" for col in ["sleep_cat", "work_hours_cat", "bmi_cat"]
+CORE = [f"{col}[{cat}]" for col in ["sleep_cat", "work_hours_cat"]
         for cat in CATEGORIES[col][1:]] + ["sedentary_hrs_day", "meets_pa_guidelines"]
+
+
+# API outcome -> (derived column, primary model, diet extension).
+MODELS = {
+    "phq9": ("phq9_depressed_10", "1A", "1C"),
+    "general_health": ("poor_general_health", "1B", "1B_diet"),
+    "anxiety": ("frequent_anxiety", "1D", "1D_diet"),
+    "obesity": ("obesity", "1E", "1E_diet"),
+}
 
 
 def build_analytic_features(df, *, original_df=None, pa_unit_policy="mode"):
@@ -56,6 +65,8 @@ def build_analytic_features(df, *, original_df=None, pa_unit_policy="mode"):
     a["phq9_depressed_10"] = a.phq9_score.ge(10).astype(float).where(a.phq9_score.notna())
     a["poor_general_health"] = a.general_health.isin([4, 5]).astype(float).where(
         a.general_health.isin([1, 2, 3, 4, 5]))
+    a["frequent_anxiety"] = a.FNQ510.isin([1, 2]).astype(float).where(a.FNQ510.isin([1, 2, 3, 4, 5]))
+    a["obesity"] = a.BMI.ge(30).astype(float).where(a.BMI.notna())
     a["sleep_avg_hrs"] = (5 * a.SLD012 + 2 * a.SLD013) / 7
     a["sleep_cat"] = pd.Series(np.nan, index=a.index, dtype=object)
     a.loc[a.sleep_avg_hrs.lt(7), "sleep_cat"] = "<7h"
@@ -137,8 +148,11 @@ class Fit:
     source_n: int
 
 
-def design_matrix(a, outcome, *, diet=False, strict_cc=False, weighted=False):
-    cols = list(CATEGORIES) + CONTINUOUS + (DIET_TERMS if diet else [])
+def design_matrix(a, outcome, *, diet=False, strict_cc=False, weighted=False, adjust_bmi=False):
+    if adjust_bmi and outcome == "obesity":
+        raise ValueError("BMI defines obesity and cannot also be a predictor")
+    categories = [c for c in CATEGORIES if adjust_bmi or c != "bmi_cat"]
+    cols = categories + CONTINUOUS + (DIET_TERMS if diet else [])
     keep = a[cols + [outcome]].notna().all(axis=1)
     if diet:
         keep &= a.valid_diet
@@ -150,8 +164,8 @@ def design_matrix(a, outcome, *, diet=False, strict_cc=False, weighted=False):
     if strict_cc:
         assert not b.pa_repaired.any() and not b.work_hours_fallback.any()
     x = pd.DataFrame({"Intercept": np.ones(len(b))}, index=b.index)
-    for col, cats in CATEGORIES.items():
-        for cat in cats[1:]:
+    for col in categories:
+        for cat in CATEGORIES[col][1:]:
             x[f"{col}[{cat}]"] = b[col].eq(cat).astype(float)
     for col in CONTINUOUS + (DIET_TERMS if diet else []):
         x[col] = b[col].astype(float)
@@ -162,8 +176,9 @@ def design_matrix(a, outcome, *, diet=False, strict_cc=False, weighted=False):
     return b, x
 
 
-def fit_model(a, outcome="phq9_depressed_10", *, diet=False, strict_cc=False, weighted=False):
-    b, x = design_matrix(a, outcome, diet=diet, strict_cc=strict_cc, weighted=weighted)
+def fit_model(a, outcome="phq9_depressed_10", *, diet=False, strict_cc=False, weighted=False, adjust_bmi=False):
+    b, x = design_matrix(a, outcome, diet=diet, strict_cc=strict_cc, weighted=weighted,
+                         adjust_bmi=adjust_bmi)
     kwargs = {"freq_weights": b.WTMEC2YR.to_numpy()} if weighted else {}
     with warnings.catch_warnings():
         warnings.simplefilter("error", PerfectSeparationWarning)
@@ -230,6 +245,8 @@ def pool_fits(fits):
 def add_references(result):
     refs = []
     for col, cats in CATEGORIES.items():
+        if col not in result.term_group.values:
+            continue
         row = result.iloc[0].to_dict()
         for stat in ["SE", "W", "B", "T", "df", "lambda", "FMI", "p_value"]:
             row[stat] = np.nan
@@ -307,22 +324,31 @@ def main():
     print(pd.DataFrame(repair_counts).to_string(index=False), flush=True)
     missing_ids = set(original.loc[original[DPQ].isna().any(axis=1), "SEQN"])
     print(f"MNAR target: {len(missing_ids)} original incomplete-PHQ9 adult MEC participants", flush=True)
-    all_main, fits_main = [], {}
+    all_main, bmi_checks = [], []
     with threadpool_limits(limits=1):
-        for model, outcome, diet in [("1A", "phq9_depressed_10", False),
-                                      ("1B", "poor_general_health", False),
-                                      ("1C", "phq9_depressed_10", True)]:
-            fits = [fit_model(a, outcome, diet=diet) for a in analytic]
-            fits_main[model] = fits
-            result = add_references(pool_fits(fits))
-            result["model"] = model
-            result["outcome"] = outcome
-            all_main.append(result)
-            print(f"Model {model} fitted and pooled; N={[f.n for f in fits]}", flush=True)
+        for outcome, primary, extension in MODELS.values():
+            for diet, model in [(False, primary), (True, extension)]:
+                fits = [fit_model(a, outcome, diet=diet) for a in analytic]
+                if model == "1A":
+                    baseline = fits
+                result = add_references(pool_fits(fits)).assign(model=model, outcome=outcome)
+                assert not result.term_group.eq("bmi_cat").any()
+                assert result.core_exposure.sum() == len(CORE)
+                all_main.append(result)
+                print(f"Model {model} ({outcome}) pooled; N={[f.n for f in fits]}", flush=True)
+                if outcome != "obesity":
+                    adjusted = [fit_model(a, outcome, diet=diet, adjust_bmi=True) for a in analytic]
+                    assert all((f.ids, f.events) == (g.ids, g.events) for f, g in zip(fits, adjusted))
+                    if model == "1A":
+                        bmi_baseline = adjusted
+                    bmi_checks.append(add_references(pool_fits(adjusted)).assign(
+                        model=model, outcome=outcome, setting="BMI_adjusted"))
         forest = pd.concat(all_main, ignore_index=True)
+        bmi_sensitivity = pd.concat(bmi_checks, ignore_index=True)
         comparisons = []
         settings = {
-            "MAR_MI": fits_main["1A"],
+            "MAR_MI": baseline,
+            "BMI_adjusted": bmi_baseline,
             "Complete_Case": [fit_model(original, strict_cc=True)],
             "WTMEC2YR_freq_HC0": [fit_model(a, weighted=True) for a in analytic],
             "Exclude_pregnant": [fit_model(a.loc[~a.is_pregnant]) for a in analytic],
@@ -349,10 +375,10 @@ def main():
                 pd.testing.assert_series_equal(shifted.loc[~target, "phq9_score"], a.loc[~target, "phq9_score"])
                 pd.testing.assert_frame_equal(shifted[DPQ], a[DPQ])
                 fit = fit_model(shifted)
-                assert fit.ids == fits_main["1A"][i].ids
+                assert fit.ids == baseline[i].ids
                 if delta == 0:
-                    np.testing.assert_allclose(fit.beta, fits_main["1A"][i].beta, rtol=0, atol=1e-12)
-                    np.testing.assert_allclose(fit.covariance, fits_main["1A"][i].covariance, rtol=0, atol=1e-12)
+                    np.testing.assert_allclose(fit.beta, baseline[i].beta, rtol=0, atol=1e-12)
+                    np.testing.assert_allclose(fit.covariance, baseline[i].covariance, rtol=0, atol=1e-12)
                 delta_fits.append(fit)
             result = pool_fits(delta_fits)
             result = result.loc[result.core_exposure].copy()
@@ -362,6 +388,7 @@ def main():
             print(f"MNAR delta={delta:+d}: events={[f.events for f in delta_fits]}", flush=True)
     tipping = tipping_annotations(pd.concat(tipping, ignore_index=True))
     tables = {"analysis1_forest_results.csv": forest,
+              "sensitivity_bmi_adjusted.csv": bmi_sensitivity,
               "sensitivity_3a_comparisons.csv": comparisons,
               "sensitivity_3a_mnar_tipping.csv": tipping}
     for table in tables.values():
@@ -389,10 +416,12 @@ def main():
             (Path(temp) / name).replace(args.output_dir / name)
     show = ["term", "N", "OR", "CI_low", "CI_high", "p_value", "FMI"]
     with pd.option_context("display.max_rows", None, "display.max_columns", None, "display.width", 220):
-        for model in ["1A", "1B"]:
+        for model in forest.model.unique():
             print(f"\nMODEL {model}: Rubin-pooled results (reference rows have OR=1 by definition)")
             print(forest.loc[forest.model.eq(model), show].to_string(index=False, float_format=lambda x: f"{x:.6g}"))
-        print("\nCORE EXPOSURES: FOUR SENSITIVITY SETTINGS")
+        print("\nBMI-ADJUSTED SENSITIVITY: CORE EXPOSURES")
+        print(bmi_sensitivity.loc[bmi_sensitivity.core_exposure, ["model"] + show].to_string(index=False))
+        print("\nCORE EXPOSURES: FIVE PHQ-9 SENSITIVITY SETTINGS")
         print(comparisons.loc[comparisons.core_exposure, ["setting"] + show].to_string(index=False, float_format=lambda x: f"{x:.6g}"))
         print("\nMNAR GRID: OR AND P VALUES (unadjusted, two-sided alpha=0.05)")
         for term in CORE:
@@ -403,8 +432,8 @@ def main():
     print("\nPASS: six source shapes and SEQN alignment; all original observations preserved;")
     print("PASS: converged finite fits; same MNAR participants at every delta; delta=0 equals MAR;")
     print("PASS: strict complete-case sample contains no PA-repaired or work-fallback records;")
-    print("PASS: originally complete PHQ9 and every DPQ item unchanged; 90 MNAR exposure rows;")
-    print("PASS: all six source hashes unchanged; three CSVs staged and reloaded without numeric loss.")
+    print("PASS: originally complete PHQ9 and every DPQ item unchanged; 63 MNAR exposure rows;")
+    print("PASS: all six source hashes unchanged; four CSVs staged and reloaded without numeric loss.")
     print("CAUTION: frequency-weight HC0 is not NHANES complex-survey inference; PA is raw moderate+vigorous minutes.")
     print("Tipping points are tested integer-grid significance flips, not exact continuous or causal thresholds.")
     for name, table in tables.items():
