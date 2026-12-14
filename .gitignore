@@ -1,5 +1,6 @@
 # Python bytecode, notebook checkpoints and OS metadata (all directories)
 __pycache__/
+.pytest_cache/
 *.py[cod]
 *$py.class
 .ipynb_checkpoints/
