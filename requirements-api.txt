@@ -8,3 +8,6 @@ pandas>=2.2,<3
 scipy>=1.14,<2
 statsmodels>=0.14,<1
 threadpoolctl>=3,<4
+scikit-learn>=1.6,<2
+# Supported Starlette TestClient transport; dashboard requests remain on httpx.
+httpx2>=2,<3
