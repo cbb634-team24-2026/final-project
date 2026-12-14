@@ -18,9 +18,9 @@ API_BASE = os.getenv("NHANES_API_BASE", "http://127.0.0.1:8000/api/v1").rstrip("
 MODULES = ["All Modules", "DEMO_L", "SLQ_L", "PAQ_L", "DR1TOT_L", "BMX_L",
            "DPQ_L", "HUQ_L", "FNQ_L", "OCQ_L"]
 OUTCOMES = {"phq9": "Depression PHQ-9", "general_health": "Poor General Health",
-            "anxiety": "Anxiety"}
+            "anxiety": "Anxiety", "obesity": "Obesity (BMI ≥ 30)"}
 GENDERS = {"all": "All", "1": "Male", "2": "Female"}
-SETTINGS = {"MAR_MI": "MAR (MI)", "Complete_Case": "Complete Case",
+SETTINGS = {"MAR_MI": "MAR (MI)", "BMI_adjusted": "BMI-adjusted", "Complete_Case": "Complete Case",
             "WTMEC2YR_freq_HC0": "Weighted (HC0)", "Exclude_pregnant": "Exclude Pregnant"}
 TABS = ["01 · MI & Sensitivity (Analysis 1)",
         "02 · Multivariable Regression (Analysis 2)",
@@ -379,7 +379,7 @@ def regression_tab(base):
 
 def sensitivity_plot(data, settings):
     fig = make_subplots(rows=1, cols=len(settings), shared_yaxes=True,
-                        subplot_titles=[SETTINGS.get(s, s) for s in settings], horizontal_spacing=0.055)
+                        subplot_titles=[SETTINGS.get(s, s) for s in settings], horizontal_spacing=0.035)
     terms = data.drop_duplicates("term").label.tolist()
     lower, upper = data.CI_low.min(), data.CI_high.max()
     log_range = [math.log10(min(lower, 1)) - 0.08, math.log10(max(upper, 1)) + 0.08]
@@ -471,13 +471,12 @@ def profile_tab(base):
             sedentary = c2.number_input("Sedentary (h/day)", 0.0, 24.0, 4.0, 0.5, key="sedentary")
             activity = c1.number_input("Activity (min/week)", 0.0, 10080.0, 150.0, 30.0, key="activity")
             work = c2.selectbox("Work Status", ["Full-time", "Part-time", "Overwork", "Not working"], key="work")
-            bmi = c1.number_input("BMI", 1.0, 100.0, 22.0, 0.5, key="bmi")
-            age = c2.number_input("Age", 20, 80, 45, 1, key="profile_age")
-            gender = c1.selectbox("Gender", [1, 2], format_func=lambda value: GENDERS[str(value)], key="profile_gender")
-            income = c2.number_input("Income-to-Poverty Ratio", 0.0, 5.0, 2.0, 0.1, key="income")
+            age = c1.number_input("Age", 20, 80, 45, 1, key="profile_age")
+            gender = c2.selectbox("Gender", [1, 2], format_func=lambda value: GENDERS[str(value)], key="profile_gender")
+            income = c1.number_input("Income-to-Poverty Ratio", 0.0, 5.0, 2.0, 0.1, key="income")
             submitted = st.form_submit_button("Calculate Risk", type="primary", width="stretch")
         profile = dict(sleep_hrs=sleep, sedentary_hrs=sedentary, mvpa_min_wk=activity,
-                       work_status=work, bmi=bmi, age=age, gender=gender, indfmpir=income)
+                       work_status=work, age=age, gender=gender, indfmpir=income)
     with right, st.container(key="risk_results"):
         if submitted:
             st.session_state.pop("risk_assessment", None)

@@ -6,7 +6,8 @@ course-directory row. The original dashboard and its configuration are unchanged
 
 The preview uses a forest-green gradient masthead, Georgia headings, orange
 accents, numbered analysis sections, soft green canvas, and rounded white cards.
-The three English analysis tabs retain all six API routes. Analysis 3 presents
+The regression tab includes obesity (BMI ≥30 kg/m²) as a fourth outcome.
+Depression sensitivity comparisons include the BMI-adjusted fit. Analysis 3 presents
 population clustering first and the individual risk profiler below it.
 
 ## Open

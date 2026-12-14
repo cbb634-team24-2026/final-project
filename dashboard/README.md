@@ -30,8 +30,8 @@ GET responses and checks the connection again.
 | Tab | Controls and outputs |
 | --- | --- |
 | Overview & Variables | Adult cohort KPIs, eligibility branches, module/variable completeness, Sankey, Treemap, six baseline histograms and a domain-filtered variable dictionary |
-| 01 · MI & Sensitivity (Analysis 1) | Four-setting forest plot, MNAR shifts from −4 to +4, p-value trajectories and significance flips. Expand **Missingness Mechanism & Imputation Diagnostics** below the charts for both tables. |
-| 02 · Multivariable Regression (Analysis 2) | Outcome, PHQ-9 cutoff, diet, age and gender controls; mode badge; analytic N, mean events and imputation count; model specification, lifestyle and covariate forests, three-outcome comparison and full coefficient table |
+| 01 · MI & Sensitivity (Analysis 1) | Five-setting depression forest plot including BMI adjustment, MNAR shifts from −4 to +4, p-value trajectories and significance flips. Expand **Missingness Mechanism & Imputation Diagnostics** below the charts for both tables. |
+| 02 · Multivariable Regression (Analysis 2) | Outcome, PHQ-9 cutoff, diet, age and gender controls; mode badge; analytic N, mean events and imputation count; model specification, lifestyle and covariate forests, four-outcome comparison, BMI sensitivity and full coefficient table |
 | 03 · Lifestyle Clustering (Analysis 3) | Feature set, cluster count and weighting controls, clustering metrics, cluster descriptions, feature heatmap, PCA projection, external comparisons, k curves and Table 1 |
 
 After Overview, the three analysis tabs follow Sections **6.1, 6.2 and 6.3** of the root README.
@@ -66,18 +66,24 @@ lists are converted into readable field-specific messages.
 The PHQ-9 cutoff stays visible and disabled for other outcomes. Three equal-width cards report analytic N, mean events and imputations. The model card shows the precomputed or live fit badge beside its title and reports the active outcome definition, subgroup, reference
 categories and covariates. The main forest switches between lifestyle terms
 and adjusted covariates. The comparison uses the same age, gender and diet
-filters for all three outcomes. Only depression uses the selected PHQ-9 cutoff.
-The other two requests send the default cutoff of 10. Each exposure counts
-toward the summary only if all three p-values are below 0.05 and the odds
+filters for all four outcomes (depression, fair/poor general health, frequent anxiety and obesity). Only depression uses the selected PHQ-9 cutoff.
+The other three requests send the default cutoff of 10. Each exposure counts
+toward the summary only if all four p-values are below 0.05 and the odds
 ratios are on the same side of 1. The diet model uses total sugars as a
 percentage of energy and fiber per 1,000 kcal. The table reports FMI as a
 percentage and highlights rows with p < 0.05.
+
+The primary forest shows seven lifestyle contrasts. BMI ≥30 kg/m² defines
+obesity. For the other three outcomes, open **Full Coefficient Table** and
+select **Compare with BMI-adjusted sensitivity model** for side-by-side ORs,
+95% CIs and p-values under identical filters. The comparison adds BMI
+categories with 18.5 to <25 kg/m² as the reference.
 
 The sensitivity setting filters comparisons; the backend's full MNAR curve
 is retained. Drag the red pin or its dashed line to preview a shift. On release,
 the pin snaps to the nearest integer from −4 to +4 and the table updates.
 Clicking a curve point also selects a shift. The Exposure Terms checkboxes
-filter the curves. The table always shows all ten terms at the selected shift,
+filter the curves. The table always shows all seven lifestyle terms at the selected shift,
 with changes in significance highlighted.
 
 The dashboard uses GET requests only. The [risk calculator](../api/README.md) remains available through the API.
@@ -125,8 +131,8 @@ pytest tests/test_dashboard.py -q
 Run the full suite with `pytest -q -W error tests cluster-analysis/test_clustering.py`.
 
 The dashboard tests check all six GET endpoints, tab order, controls, KPI labels,
-the four sensitivity settings, MNAR delta +2 and both diagnostic tables.
-They also cover regression subgroups, baseline and exploratory cards, feature ranking, row wrapping, request reuse, raw-scale hover data,
+the five sensitivity settings, MNAR delta +2 and both diagnostic tables.
+They also cover the four-outcome comparison, BMI adjustment controls, regression subgroups, baseline and exploratory cards, feature ranking, row wrapping, request reuse, raw-scale hover data,
 external-test roles, refresh and caching, API URL changes and error messages.
 Backend tests cover the risk calculator separately. Static checks
 reject Chinese characters in the application, test file, and this README,
@@ -147,7 +153,7 @@ assistant; independent student review has not been recorded.
 ## Overview definitions and presentation standards
 
 The overview API derives all five cohort counts from the current local source.
-Model 1C requires reliable positive-energy recalls; lifestyle/all-feature
+Every diet extension requires reliable positive-energy recalls; lifestyle/all-feature
 clustering uses complete cases. These are analysis branches from the adult
 baseline, not consecutive exclusions. Total participants exceed 100% of that
 baseline by design.

@@ -13,9 +13,9 @@ import streamlit as st
 
 API_BASE = os.getenv("NHANES_API_BASE", "http://127.0.0.1:8000/api/v1").rstrip("/")
 OUTCOMES = {"phq9": "Depression PHQ-9", "general_health": "Poor General Health",
-            "anxiety": "Anxiety"}
+            "anxiety": "Anxiety", "obesity": "Obesity (BMI ≥ 30)"}
 GENDERS = {"all": "All", "1": "Male", "2": "Female"}
-SETTINGS = {"MAR_MI": "MAR (MI)", "Complete_Case": "Complete Case",
+SETTINGS = {"MAR_MI": "MAR (MI)", "BMI_adjusted": "BMI-adjusted", "Complete_Case": "Complete Case",
             "WTMEC2YR_freq_HC0": "Weighted (HC0)", "Exclude_pregnant": "Exclude Pregnant"}
 TABS = ["Overview & Variables", "01 · MI & Sensitivity (Analysis 1)",
         "02 · Multivariable Regression (Analysis 2)",
@@ -372,6 +372,7 @@ def model_specification(params, payload, adjusted):
         "phq9": f"PHQ-9 total score ≥ {params['phq9_threshold']}",
         "general_health": "Self-rated general health = Fair or Poor",
         "anxiety": "Anxiety frequency = Daily or Weekly",
+        "obesity": "Obesity = BMI ≥ 30 kg/m²",
     }[params["outcome"]]
     groups = set(adjusted.term_group)
     covariate_rows = [
@@ -405,7 +406,7 @@ def model_specification(params, payload, adjusted):
             cohort += "  \nValid day-one dietary recall with positive energy intake."
         definition.markdown(f"**Outcome Definition (Y = 1)**  \n{outcome}  \n{cohort}")
         references.markdown("**Reference Categories**  \nSleep: 7–9 h  \nWork: Full-time 35–45 h  \n"
-                            "BMI: Normal 18.5–24.9  \nActivity: <150 min/wk")
+                            "Activity: <150 min/wk")
         controls.markdown("**Adjusted Covariates (Z)**  \n" + "  \n".join(filter(None, lines)))
 
 
@@ -413,15 +414,17 @@ def comparison_forest(models, threshold):
     # Join on the coefficient code. API row order can differ across models.
     labels = {"phq9": f"Depression (PHQ-9 ≥ {threshold})",
               "general_health": "Fair / Poor General Health",
-              "anxiety": "Frequent Anxiety (Daily / Weekly)"}
+              "anxiety": "Frequent Anxiety (Daily / Weekly)",
+              "obesity": "Obesity (BMI ≥ 30)"}
     frames = {key: core_frame(models[key]["results"]) for key in labels}
     terms = frames["phq9"].get("term", pd.Series(dtype=str)).tolist()
-    if len(set(terms)) != 10 or any(len(df) != 10 or set(df.term) != set(terms) for df in frames.values()):
-        st.warning("The three models do not share all ten exposure estimates. Comparison unavailable.")
+    if len(set(terms)) != 7 or any(len(df) != 7 or set(df.term) != set(terms) for df in frames.values()):
+        st.warning("The four models do not share all seven exposure estimates. Comparison unavailable.")
         return
     fig = go.Figure()
     higher, lower = set(terms), set(terms)
-    styles = [(-.23, "#4F46B5", "circle"), (0, "#0F857B", "diamond"), (.23, "#C2410C", "square")]
+    styles = [(-.30, "#4F46B5", "circle"), (-.10, "#0F857B", "diamond"),
+              (.10, "#C2410C", "square"), (.30, "#A21CAF", "triangle-up")]
     for (key, label), (offset, color, symbol) in zip(labels.items(), styles):
         data = frames[key].set_index("term", drop=False).loc[terms]
         significant = data.p_value.lt(.05)
@@ -430,7 +433,7 @@ def comparison_forest(models, threshold):
         add_forest_trace(fig, data, name=label, color=color, symbol=symbol,
                          positions=[i + offset for i in range(len(terms))])
     takeaway(f"**{len(higher)}** exposure terms are associated with higher odds and **{len(lower)}** with lower odds "
-             "across all three outcomes (p < 0.05 in each model).")
+             "across all four outcomes (p < 0.05 in each model).")
     forest_axis(fig, pd.concat(frames.values()))
     fig.update_yaxes(tickmode="array", tickvals=list(range(len(terms))),
                      ticktext=[variable_label(term) for term in terms], range=[len(terms) - .5, -.5],
@@ -443,7 +446,7 @@ def comparison_forest(models, threshold):
 
 def cross_outcome_card(base, selected, payload, queries, threshold):
     with st.container(border=True, key="card_reg_comparison"):
-        st.subheader("Cross-Outcome Comparison (All 3 Health Outcomes)")
+        st.subheader("Cross-Outcome Comparison (All 4 Health Outcomes)")
         models = {selected: payload}
         for key, params in queries.items():
             if key == selected:
@@ -484,10 +487,6 @@ def regression_tab(base):
     metric_cards([("Analytic N", f"{first['N']:,.0f}"),
                   ("Mean Events", f"{sum(events) / len(events):,.1f}" if events else "-"),
                   (f"Imputations (m={first['m']})", str(first["m"]))])
-    # In a single-gender fit the API still appends a baseline gender row.
-    # It does not represent an estimated contrast in this stratum.
-    if gender != "all":
-        rows = [row for row in rows if row["term_group"] != "RIAGENDR"]
     data = frame(rows)
     adjusted = data.loc[~data.core_exposure & ~data.is_reference & data.term.ne("Intercept")].copy()
     adjusted["label"] = adjusted.term.map(variable_label)
@@ -497,7 +496,7 @@ def regression_tab(base):
     with st.container(border=True, key="card_reg_forest"):
         with st.container(horizontal=True, horizontal_alignment="distribute", vertical_alignment="center"):
             st.subheader("Lifestyle Associations", width="content")
-            mode = st.radio("Forest plot view", ["Core Lifestyle Exposures (10)", "Adjusted Covariates"],
+            mode = st.radio("Forest plot view", ["Core Lifestyle Exposures (7)", "Adjusted Covariates"],
                             horizontal=True, label_visibility="collapsed", key="reg_view")
         show_adjusted = mode == "Adjusted Covariates"
         estimates = adjusted if show_adjusted else core_frame(rows)
@@ -515,11 +514,25 @@ def regression_tab(base):
     cross_outcome_card(base, outcome, payload, queries, threshold)
     with st.expander("Full Coefficient Table"):
         st.dataframe(coefficient_table(rows), hide_index=True, width="stretch")
+        if outcome != "obesity" and st.checkbox("Compare with BMI-adjusted sensitivity model", key="reg_bmi_check"):
+            sensitivity = load_data(base, "/analysis1/regression", **queries[outcome], adjust_bmi=True)
+            if sensitivity and sensitivity["results"]:
+                st.markdown("**BMI sensitivity** · Same filters, with BMI categories added (reference 18.5 to <25 kg/m²).")
+                columns = {}
+                for label, estimates in [("Primary", rows), ("BMI-adjusted", sensitivity["results"])]:
+                    core = core_frame(estimates).set_index("term")
+                    columns[f"{label} OR (95% CI)"] = core.apply(
+                        lambda r: f"{r.OR:.2f} ({r.CI_low:.2f}–{r.CI_high:.2f})", axis=1)
+                    columns[f"{label} p-value"] = core.p_value
+                paired = pd.DataFrame(columns).rename_axis("Exposure").reset_index()
+                st.dataframe(styled_table(paired, variable_columns=["Exposure"],
+                                          p_columns=["Primary p-value", "BMI-adjusted p-value"]),
+                             hide_index=True, width="stretch")
 
 
 def sensitivity_plot(data, settings):
     fig = make_subplots(rows=1, cols=len(settings), shared_yaxes=True,
-                        subplot_titles=[SETTINGS.get(s, s) for s in settings], horizontal_spacing=0.055)
+                        subplot_titles=[SETTINGS.get(s, s) for s in settings], horizontal_spacing=0.035)
     terms = data.drop_duplicates("term").label.tolist()
     lower, upper = data.CI_low.min(), data.CI_high.max()
     log_range = [math.log10(min(lower, 1)) - 0.08, math.log10(max(upper, 1)) + 0.08]
@@ -699,7 +712,9 @@ def sensitivity_tab(base):
         else:
             settings = [s for s in payload["available_settings"] if s in data.setting.unique()]
             stable = int(data.groupby("term").OR.apply(lambda values: values.gt(1).all() or values.lt(1).all()).sum())
-            takeaway(f"**{stable} core terms retain the same direction** across {len(settings)} selected analysis settings.")
+            st.markdown("**Depression (PHQ-9 ≥ 10)** · Only the BMI-adjusted check adds BMI categories.")
+            if len(settings) > 1:
+                takeaway(f"**{stable} core terms retain the same direction** across {len(settings)} selected analysis settings.")
             render_chart(sensitivity_plot(data, settings), "sensitivity_forest")
     with st.container(border=True, key="card_mnar"):
         st.subheader("MNAR Tipping Points")
@@ -1082,7 +1097,7 @@ def overview_tab(payload):
         fig.update_annotations(font_size=12)
         render_chart(style_chart(fig, 740), "overview_distributions")
         st.markdown("**Solid slate:** median · **Dashed coral:** study reference cutoffs — sleep 7/9 h, activity 150 min/week, "
-                    "work 35/45 h, PHQ-9 10 points, BMI 25/30. Work thresholds define model categories.")
+                    "work 35/45 h, PHQ-9 10 points, BMI 25/30 kg/m². BMI ≥ 30 defines the obesity outcome.")
     with st.expander("Complete Variable Dictionary & Coding Rules"):
         st.markdown(payload["completeness_basis"])
         domain = st.selectbox("Domain", ["All Domains", *variables.domain.drop_duplicates()], key="dictionary_domain")
