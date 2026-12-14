@@ -18,8 +18,9 @@
 
 This project builds an end-to-end informatics pipeline from the CDC National Health and Nutrition Examination Survey (NHANES) August 2021–August 2023 public-use release. The system covers data acquisition, participant-level integration, codebook-based cleaning, an explicit API, and an interactive dashboard.
 
-- Research theme: [_________________] (Enter the agreed project topic.)
-- Project objective: [_________________] (Enter the primary research or product objective.)
+**Research question** — How do sleep, work hours, activity, body mass index and diet relate to depressive symptoms, self-rated health and anxiety among adult NHANES examinees?
+
+The dashboard lets readers check how missing data affect the findings, compare adjusted associations across outcomes and explore lifestyle patterns. [Run the pipeline](#2-repository-structure--quick-start) or browse the [analysis results](#6-analyses--validation), [API guide](api/README.md) and [dashboard guide](dashboard/README.md).
 
 ```text
 [1. Acquisition]       [2. Cleaning]          [3. Explicit API]      [4. Dashboard]
@@ -37,7 +38,16 @@ final-project/
 ├── .gitignore                        # Local intermediates, environment and helper links
 ├── api/                              # FastAPI application and Pydantic schemas
 ├── dashboard/                        # HTTP-only Streamlit frontend and usage guide
+├── cluster-analysis/
+│   ├── clustering.py                 # Complete-case feature construction and K-Means
+│   ├── cluster_analysis.ipynb         # Executed clustering analysis
+│   ├── execute_notebook.py            # Reproduce the notebook and validate execution
+│   ├── outputs/                       # Aggregate tables, figures and validation records
+│   ├── test_clustering.py
+│   ├── requirements.txt
+│   └── README.md
 ├── tests/                            # API and dashboard verification
+├── pytest.ini
 ├── requirements-api.txt
 ├── requirements-dashboard.txt
 ├── .streamlit/config.toml            # Default light theme
@@ -120,11 +130,18 @@ python missing-mechanism/04_regression_and_sensitivity.py \
 
 Stage 02 writes the missingness tables; stage 03 regenerates the five local imputation CSVs and their diagnostics; stage 04 writes the forest-result and sensitivity CSVs. The scripts print their result summaries and validation checks. Detailed assumptions and audit records are documented in [missing-mechanism/README.md](missing-mechanism/README.md).
 
-For the implemented FastAPI and Streamlit services, follow the startup commands in [Section 7](#7-api-design) and [Section 8](#8-dashboard-design--preview).
+**Clustering** uses the cleaned data directly. To regenerate the [notebook](cluster-analysis/cluster_analysis.ipynb) and [aggregate outputs](cluster-analysis/outputs/) after cleaning, run the following from the project root. This step is optional for the dashboard.
+
+```bash
+python -m pip install -r cluster-analysis/requirements.txt
+python cluster-analysis/execute_notebook.py
+```
+
+**Interactive dashboard** — The overview and clustering views require the local cleaned CSV. Live regression, including the anxiety model in the three-outcome comparison, also requires all five local imputation files. For the FastAPI and Streamlit services, follow the startup commands in [Section 7](#7-api-design) and [Section 8](#8-dashboard-design--preview).
 
 ## 3. Dataset, Acquisition, Permissions & Provider Quality
 
-The integrated table contains 11,933 participants and 55 columns. `SEQN` is the unique participant key and appears once in the final table. Column definitions are maintained in [`variable_metadata.csv`](https://github.com/cbb634-team24-2026/final-project/blob/data_processing/variable_metadata.csv).
+The integrated table contains 11,933 participants and 55 columns. `SEQN` is the unique participant key and appears once in the final table. Column definitions are maintained in [`variable_metadata.csv`](data-cleaning/variable_metadata.csv).
 
 | Module | Content | Final columns |
 |---|---|---:|
@@ -139,13 +156,13 @@ The integrated table contains 11,933 participants and 55 columns. `SEQN` is the 
 | `OCQ_L` | Employment status, work hours, and work schedule | 4 |
 | **Total** |  | **55** |
 
-Topic selection rationale: [_________________] (Explain why this dataset and topic were selected.)
+NHANES links self-reported behaviors and symptoms to examination measures through a shared participant ID. This makes it possible to compare multiple outcomes in the same study and examine how questionnaire routing affects each analysis.
 
 The source is the [CDC/NCHS NHANES August 2021–August 2023 public release](https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2021/DataFiles/). The project uses public-use, de-identified records and does not use protected health information. The data may be used for teaching and public demonstration with appropriate source attribution.
 
 CDC provides each module as an official SAS transport file (`.xpt`) with a corresponding HTML codebook (`.htm`). The codebooks define variable names, labels, response codes, target populations, frequencies, missing categories, and release revision information. This project pins one two-year release; any upstream revision should be reviewed against the code-specific cleaning rules before regeneration.
 
-Dataset-specific limitations: [_________________] (Discuss coverage, self-report, survey design, and fit to the planned research question.)
+Sleep, activity and symptoms are self-reported. A single dietary recall captures one day of intake. The estimates describe the analyzed sample, with survey design and selection limits discussed in [Section 10](#10-limitations--failure-modes).
 
 ## 4. Data Standardization & Storage Format
 
@@ -167,7 +184,7 @@ Units and descriptions are stored in `variable_metadata.csv` rather than repeate
 
 `01_clean_codes.py` applies variable-specific rules derived from the official module codebooks. Refused, `Don't know`, other explicitly noninformative responses, and empty or whitespace-only character values are converted to `NaN`. The rules are not applied globally because values such as `7`, `9`, `77`, and `99` can be valid measurements or categories in other variables.
 
-The complete variable-level record is available in [`cleaning_code_log.csv`](https://github.com/cbb634-team24-2026/final-project/blob/data_processing/cleaning_code_log.csv). The current run replaced 1,096 cells across 29 variables.
+The complete variable-level record is available in [`cleaning_code_log.csv`](data-cleaning/cleaning_code_log.csv). The current run replaced 1,096 cells across 29 variables.
 
 | Module | Variables affected | Cells replaced |
 |---|---:|---:|
@@ -188,11 +205,11 @@ The complete variable-level record is available in [`cleaning_code_log.csv`](htt
 - Official valid boundary values are preserved, including `RIDAGEYR == 80`, `DMDHHSIZ == 7`, `INDFMPIR == 5`, and `OCQ180 == 80`; the cleaning script asserts that their counts are unchanged after replacement.
 - No derived variables, scores, unit conversions, transformations, or standardization are created at this stage.
 
-Information loss and bias assessment: [_________________] (Explain potential information loss, bias, and why the decisions are acceptable for the planned analyses.)
+Converting refusals and unknown answers to missing values removes the distinction between those response types in the cleaned CSV. Stage 02 uses the tidy data to reconstruct eligibility before imputation. Complete-case selection can still change the composition of the clustering sample.
 
 ## 6. Analyses & Validation
 
-The three analyses follow the same order in this document and the dashboard: **missingness, MI and sensitivity → multivariable regression → planned lifestyle clustering and risk profiling**. Scripts, aggregate results and technical audits are in [missing-mechanism/](missing-mechanism/). Existing filenames such as `analysis1_forest_results.csv` and `sensitivity_3a_comparisons.csv` are retained as stable pipeline artifacts.
+The three analyses follow the same order in this document and the dashboard: **missingness, MI and sensitivity → multivariable regression → lifestyle clustering**. Scripts, aggregate results and technical audits are in [missing-mechanism/](missing-mechanism/). Existing filenames such as `analysis1_forest_results.csv` and `sensitivity_3a_comparisons.csv` are retained as stable pipeline artifacts.
 
 ## 6.1 Analysis 1: Missingness Diagnosis, Multiple Imputation & Sensitivity Analysis
 
@@ -279,13 +296,17 @@ Default full-cohort Models 1A, 1B and 1C use the CSV **precomputed** path. Modif
 
 The response includes the selected model, parameters, coefficient-level ORs, 95% CIs, p-values and FMI, per-imputation sample/event counts, and omitted terms. The API path and Model 1A/1B/1C identifiers remain unchanged for compatibility; this documentation groups regression under **Analysis 2**.
 
-## 6.3 Analysis 3: K-Means Lifestyle Clustering & Risk Profiling (Planned)
+## 6.3 Analysis 3: K-Means Lifestyle Clustering & Risk Profiling
 
-**Status: Planned (Next Pipeline Stage)**
+**Status: Implemented — complete-case, unweighted exploratory clustering**
 
-The next stage will cluster standardized sleep, sedentary time, physical activity, work hours and BMI using K-Means. Candidate cluster counts will be evaluated with Silhouette scores, and stability across the five imputations will be assessed with the adjusted Rand index (ARI) on matched participant IDs. Depression and poor-general-health risks will then be compared across lifestyle phenotypes. No clustering assignments, Silhouette scores, ARI values or cluster-specific risk estimates have been produced.
+[cluster-analysis/clustering.py](cluster-analysis/clustering.py) retains questionnaire skip logic, derives ten lifestyle features, applies `log1p` to nonnegative right-skewed variables before standardization, and fits K-Means with `random_state=42, n_init=20`. Nominal one-hot distances retain the `1 / sqrt(2)` scaling. Three feature sets (10 lifestyle, 18 lifestyle/demographic, 23 total variables) and three distance-weight strategies are available. Encoded dimensions can exceed variable counts.
 
-The third dashboard tab currently provides an **Individual Lifestyle Risk Profiler** using the existing Model 1A coefficient vector, alongside a **K-Means — Pending** card. Its probability, healthy-baseline probability, probability ratio and behavior-level log-odds contributions are available now; these are regression-based outputs, not cluster results.
+The primary lifestyle-only fit retains **4,667 / 6,064 (76.96%)** participants. Across k = 2..8, k = 3 has the highest full-sample **Silhouette = 0.114149**, narrowly above k = 2 (0.114087); its Calinski–Harabasz index is **481.82**. The three groups contain **977 (20.9%)**, **2,040 (43.7%)**, and **1,650 (35.4%)** participants. Their profiles emphasize low activity/sedentary/high-sugar behavior, active/regular-sleep older adults, and working/weekend-catch-up-sleep younger adults, respectively. See the [cluster analysis report](cluster-analysis/README.md), [original-scale Table 1](cluster-analysis/outputs/cluster_table1.csv), [k evaluation](cluster-analysis/outputs/k_evaluation.png) and [nine weighting comparisons](cluster-analysis/outputs/weighting_comparison.csv).
+
+Only variables excluded from the selected feature set receive external ANOVA, Kruskal–Wallis or chi-square tests with BH correction. When health variables enter the `all` fit, their differences are descriptive, not independent validation. These fits use complete cases, not five MI datasets; cross-imputation ARI stability remains future work.
+
+The dashboard presents clustering results. The separate Model 1A risk calculator remains available through the API. Nearest-cluster matching uses the primary model's fitted log/standardization transform, sleep, sedentary time, activity and mapped weekly work hours (0/20/40/50); six unprovided lifestyle features use complete-case medians. Cluster matching does not change the regression-based risk estimate.
 
 ## 7. API Design
 
@@ -293,15 +314,19 @@ The third dashboard tab currently provides an **Individual Lifestyle Risk Profil
 
 | Method | Endpoint | Inputs and response |
 |---|---|---|
+| GET | `/api/v1/overview` | Cached adult cohort funnel, 23-feature dictionary, nine-module completeness, six original-scale histograms and reference cutoffs |
 | GET | `/api/v1/health` | `status`, `precomputed_ready`, `live_recompute_available`, `cohort_n` (6,064) |
 | GET | `/api/v1/missingness` | Optional `module`, `include_imputation_diag`; returns `breakdown`, `mechanism_tests`, `imputation_diagnostics`; missing numeric values become JSON `null` |
 | GET | `/api/v1/analysis1/regression` | `outcome`, `phq9_threshold`, `include_diet`, `age_min`, `age_max`, `gender`; returns `mode`, `model`, `parameters`, `results`, `omitted_terms` |
 | GET | `/api/v1/sensitivity/3a` | Optional `setting`, integer `mnar_delta` from −4 to +4; returns `available_settings`, `comparisons`, selected `tipping_point` and full `offset_curve` |
-| POST | `/api/v1/profile/risk-calculator` | Eight fields: `sleep_hrs`, `sedentary_hrs`, `mvpa_min_wk`, `work_status`, `bmi`, `age`, `gender`, `indfmpir`; returns `predicted_probability`, `baseline_probability`, `relative_risk_ratio`, `risk_drivers`, `baseline_profile`, `assumed_covariates`, `interpretation` and `model` |
+| GET | `/api/v1/clustering/profiles` | `mode` (lifestyle/lifestyle_demo/all), `k` (2–8), `weighting`; returns execution mode, metrics, raw-scale profile heatmap, PCA, external tests, k evaluation, nine weighting comparisons and Table 1 |
+| POST | `/api/v1/profile/risk-calculator` | Eight fields: `sleep_hrs`, `sedentary_hrs`, `mvpa_min_wk`, `work_status`, `bmi`, `age`, `gender`, `indfmpir`; returns `predicted_probability`, `baseline_probability`, `relative_risk_ratio`, `risk_drivers`, `baseline_profile`, `assumed_covariates`, `interpretation`, `model` and optional `matched_cluster` (null if clustering is unavailable) |
 
 The risk calculator uses Model 1A's Rubin-pooled log coefficients. Its healthy baseline is 8 h sleep/day, 4 h sedentary time/day, 150 activity min/week, full-time work and BMI 22, holding age, gender and income fixed. Unprovided race/ethnicity, education and marital-status covariates use the model reference categories. `relative_risk_ratio` is the ratio of two predicted probabilities; each `risk_drivers` entry reports a `behavior` and its `log_odds_increment` relative to that baseline.
 
 Missing analysis artifacts return **503**; invalid inputs or unestimable subgroups return **422**, with details in the JSON `detail` field. Live regression requires all five `missing-mechanism/imputed_data/nhanes_mi_1.csv` through `nhanes_mi_5.csv` files. Precomputed endpoints use the aggregate result tables.
+
+Clustering calculations are cached by file signatures and parameters under a fit lock with one numerical thread. The default `precomputed` response reuses provenance-checked evaluation tables while reproducing one cached fit for PCA and matching. Other configurations are `live`. The k evaluation always describes lifestyle/equal-feature k = 2..8; weighting comparisons use the selected k. PCA exposes at most 1,200 sampled points without participant IDs. Nonfinite values become JSON `null`; the health contract is unchanged.
 
 From the project root:
 
@@ -319,11 +344,14 @@ Interactive API documentation: [http://127.0.0.1:8000/docs](http://127.0.0.1:800
 
 | Tab | Views and interactions |
 |---|---|
-| **01 · MI & Sensitivity (Analysis 1)** | Module filter, structural vs. true missingness, mechanism tests and MI diagnostics; four sensitivity forests, MNAR shift −4 to +4, p-value trajectories and highlighted significance flips |
-| **02 · Multivariable Regression (Analysis 2)** | Depression PHQ-9 / Poor General Health / Anxiety; cutoff, diet, age and gender controls; Precomputed / Live Rubin-Pooled badge; sample/event/imputation metrics; interactive log-scale forest and full coefficient table |
-| **03 · Clustering & Risk Profiler (Analysis 3)** | Individual Lifestyle Risk Profiler: eight inputs, predicted risk, healthy baseline, relative risk and bidirectional log-odds contributions; K-Means — Pending card |
+| **Overview & Variables** | Cohort eligibility branches, module/feature completeness, Sankey and Treemap variable architecture, six baseline histograms and filterable coding dictionary |
+| **01 · MI & Sensitivity (Analysis 1)** | Compare four sensitivity settings. Select exposures and drag the MNAR pin to an integer shift from −4 to +4 to inspect changes in significance. Expand the diagnostics panel for mechanism tests and imputation summaries. |
+| **02 · Multivariable Regression (Analysis 2)** | Filter by outcome, PHQ-9 cutoff, age, gender and diet. Review the model specification, switch between lifestyle and covariate forests, compare all three outcomes and inspect ORs, 95% CIs, p-values and FMI. |
+| **03 · Lifestyle Clustering (Analysis 3)** | Explore the three baseline profiles or change the feature set, k or weights. Each exploratory card shows the two largest absolute mean z scores and original-scale summaries. Inspect the heatmap, PCA, external comparisons and Table 1. |
 
-The sidebar checks `/health` first and displays connection status, cohort N, API URL and Refresh Data. Connection failures and API error details appear as concise messages. The frontend has no caption elements, disclaimer callouts or JSON display blocks. K-Means has no endpoint or results yet.
+Charts have transparent backgrounds, hidden modebars and fixed axes except the PCA scatter. Tables and hover text use meaningful names with variable codes; p/q-values use scientific notation below 0.001, counts use comma separators, and OR/CI values use two decimals.
+
+The sidebar checks `/health` first and displays connection status, cohort N, API URL and Refresh Data. Connection failures and API error details appear as concise messages. The frontend has no caption elements, disclaimer callouts or JSON display blocks. Clustering results are fetched exclusively from `/clustering/profiles`.
 
 In a second terminal, from the project root:
 
@@ -334,11 +362,15 @@ streamlit run dashboard/app.py
 
 Local preview: [http://127.0.0.1:8501](http://127.0.0.1:8501). The default backend is `http://127.0.0.1:8000/api/v1`; override it with `NHANES_API_BASE` or the sidebar URL field. See [dashboard/README.md](dashboard/README.md) for interaction and caching details.
 
-With FastAPI running, validate the frontend with:
+[Dashboard snapshots](dashboard/previews/README.md) show the earlier overview and the [independent editorial preview](dashboard/README-editorial.md). The tab descriptions above reflect the current main application.
+
+### Verification
+
+With FastAPI running and the local data prepared, run the full suite from the project root. The December 13, 2026 run passed **107 tests** with warnings treated as errors. Checks cover the HTTP-only frontend, API responses, regression pooling, sensitivity interactions, clustering and exploratory card rendering.
 
 ```bash
 python -m py_compile dashboard/app.py tests/test_dashboard.py
-pytest tests/test_dashboard.py -q
+python -m pytest -q -W error tests cluster-analysis/test_clustering.py
 ```
 
 ## 9. Scalability Plan (2N / 10N)
@@ -348,6 +380,8 @@ This section will evaluate storage, processing, API, and rendering behavior at t
 ## 10. Limitations & Failure Modes
 
 **Analyses 1–2:** MAR is an untestable assumption; missingness diagnostics cannot establish it, and the MNAR delta grid covers only selected departures. DPQ imputed means were higher than observed means (e.g., DPQ010: 0.782 vs 0.480), potentially reflecting both conditional differences and distortion from Gaussian draws with rounding/clipping, which may affect PHQ-9 classification. Activity duration/unit gaps were filled deterministically using intensity-specific medians/modes, without propagating repair uncertainty; the 150-minute indicator also sums moderate and vigorous minutes without intensity weighting. Using raw WTMEC2YR as frequency weights with HC0 does not account for NHANES strata/PSUs and can understate within-imputation uncertainty, so weighted results are exploratory rather than design-based population inference. All findings are cross-sectional associations, not causal effects. Further diagnostics are documented in [missing-mechanism/README.md](missing-mechanism/README.md).
+
+**Analysis 3.** The [complete-case sample](cluster-analysis/outputs/complete_case_retention.csv) falls from 4,667 adults for lifestyle features to 4,133 with demographics and 3,743 with all features. Both sample composition and distance definitions can change the profiles. The low silhouette scores for k = 2 and k = 3 indicate substantial overlap. Cluster numbers are specific to each fit, and health variables used to form clusters cannot independently validate them.
 
 ## 11. Author Contributions
 
