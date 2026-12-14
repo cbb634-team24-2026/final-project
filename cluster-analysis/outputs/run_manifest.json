@@ -1,0 +1,34 @@
+{
+  "input_filename": "nhanes_clean.csv",
+  "input_sha256": "83350f87ea876c7d67578ac59ba1ca8d4b57e0aa78bf692ea3b46edf5c53fdd4",
+  "cohort_n": 6064,
+  "selected_k": 3,
+  "selection_rule": "maximum full-sample silhouette",
+  "primary_mode": "lifestyle",
+  "primary_weighting": "equal_feature",
+  "log_columns": [
+    "sleep_duration_diff",
+    "mvpa_min_wk",
+    "energy_kcal",
+    "protein_kcal_pct",
+    "sugar_kcal_pct",
+    "fiber_per_1000kcal",
+    "DMDHHSIZ",
+    "BMI",
+    "phq9_score"
+  ],
+  "skew_threshold": 1.0,
+  "random_state": 42,
+  "n_init": 20,
+  "versions": {
+    "numpy": "2.5.5",
+    "pandas": "2.3.3",
+    "scipy": "1.18.1",
+    "scikit-learn": "1.10.0",
+    "matplotlib": "3.11.2",
+    "seaborn": "0.13.2",
+    "nbclient": "0.11.0"
+  },
+  "python": "3.12.6",
+  "source_unchanged": true
+}
