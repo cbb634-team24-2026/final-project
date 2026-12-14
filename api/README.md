@@ -21,9 +21,9 @@ and [CORS](https://fastapi.tiangolo.com/tutorial/cors/) documentation.
 | GET `/overview` | None | Adult cohorts, 23 features, completeness and six distributions |
 | GET `/clustering/profiles` | `mode=lifestyle`, `k=3`, `weighting=equal_feature` | Cluster shares, raw summaries, standardized means, PCA, external tests, model comparisons and Table 1 |
 | GET `/missingness` | `module=null`, `include_imputation_diag=true` | `breakdown`, `mechanism_tests`, `imputation_diagnostics` |
-| GET `/analysis1/regression` | `outcome=phq9`, `phq9_threshold=10`, `include_diet=false`, `age_min=20`, `age_max=80`, `gender=all` | `mode`, `model`, `parameters`, `results`, `omitted_terms` |
+| GET `/analysis1/regression` | `outcome=phq9`, `phq9_threshold=10`, `include_diet=false`, `adjust_bmi=false`, `age_min=20`, `age_max=80`, `gender=all` | `mode`, `model`, `parameters`, `results`, `omitted_terms` |
 | GET `/sensitivity/3a` | `setting=null`, `mnar_delta=0` | `available_settings`, `comparisons`, selected `tipping_point`, full `offset_curve` |
-| POST `/profile/risk-calculator` | All eight fields in the example below | `predicted_probability`, `baseline_probability`, `relative_risk_ratio`, `risk_drivers`, `baseline_profile`, `assumed_covariates`, `interpretation`, `model`, `matched_cluster` |
+| POST `/profile/risk-calculator` | Seven fields as shown below, with optional legacy `bmi` | `predicted_probability`, `baseline_probability`, `relative_risk_ratio`, `risk_drivers`, `baseline_profile`, `assumed_covariates`, `interpretation`, `model`, `matched_cluster` |
 
 ```sh
 curl http://127.0.0.1:8000/api/v1/health
@@ -33,25 +33,40 @@ curl 'http://127.0.0.1:8000/api/v1/analysis1/regression?phq9_threshold=12&gender
 curl 'http://127.0.0.1:8000/api/v1/sensitivity/3a?setting=MAR_MI&mnar_delta=2'
 curl -X POST http://127.0.0.1:8000/api/v1/profile/risk-calculator \
   -H 'Content-Type: application/json' \
-  -d '{"sleep_hrs":6,"sedentary_hrs":8,"mvpa_min_wk":30,"work_status":"Not working","bmi":31,"age":45,"gender":2,"indfmpir":2}'
+  -d '{"sleep_hrs":6,"sedentary_hrs":8,"mvpa_min_wk":30,"work_status":"Not working","age":45,"gender":2,"indfmpir":2}'
 ```
 
 ## Data and models
 
 All data paths resolve relative to this project, independently of the server's
 working directory. Source files are read only. Health checks require nonempty
-files: six result CSVs for precomputed readiness, and all five MI CSVs plus the
+files: seven result CSVs for precomputed readiness, and all five MI CSVs plus the
 original `final-project-data_processing/nhanes_clean.csv` for live readiness.
 These flags check file presence, not statistical validity. `cohort_n=6064`
 describes the baseline cohort; actual fitted counts are returned in each result.
 
-Default PHQ-9 uses saved Model 1A, general health uses 1B, and PHQ-9 with diet
-uses 1C. Model 1C is **not** a general-health model: general health with diet is
-recomputed, even with otherwise default parameters. Changed thresholds,
-age/gender filters, and anxiety also trigger live fitting on all five datasets.
-The anxiety outcome is `FNQ510 in [1, 2]`; codes 3–5 are negative and missing or
-invalid codes remain missing. PHQ-9 positive means score >= the chosen threshold.
-General health positive means category 4 or 5. Age bounds are inclusive.
+All default full-cohort fits use saved Rubin-pooled estimates. The main design
+has seven lifestyle contrasts and demographic/SES adjustment. Age bounds are
+inclusive. Changing the subgroup or depression cutoff triggers live fitting
+on the five existing MI files. Non-depression queries use the default cutoff.
+
+| `outcome` | Event | Primary | `include_diet=true` |
+|---|---|---|---|
+| `phq9` | PHQ-9 ≥ selected threshold (default 10) | 1A | 1C |
+| `general_health` | Self-rated health 4 or 5 | 1B | 1B_diet |
+| `anxiety` | FNQ510 = 1 or 2 (daily or weekly) | 1D | 1D_diet |
+| `obesity` | BMI ≥30 kg/m² | 1E | 1E_diet |
+
+Missing outcome measurements remain missing. Diet requires reliable recalls and
+positive energy. `adjust_bmi=true` adds categorical BMI (reference 18.5 to <25)
+for sensitivity analyses of the first three outcomes, with the same model ID
+and filters. Check `parameters.adjust_bmi` to distinguish specifications.
+Combining obesity and BMI adjustment returns HTTP 422.
+
+```sh
+curl 'http://127.0.0.1:8000/api/v1/analysis1/regression?outcome=obesity'
+curl 'http://127.0.0.1:8000/api/v1/analysis1/regression?outcome=anxiety&adjust_bmi=true'
+```
 
 The numeric-prefix script is loaded via `importlib`; feature construction,
 fitting, and Rubin pooling reuse its functions. Features are constructed on
@@ -75,9 +90,9 @@ are not read and return `null`. CSV missing/nonfinite values become JSON `null`;
 embedded JSON counts, coefficient p-values, and provenance arrays are decoded.
 Additional original CSV fields are retained in the Pydantic response records.
 
-Sensitivity settings are `MAR_MI`, `Complete_Case`, `WTMEC2YR_freq_HC0`, and
-`Exclude_pregnant`. `setting` filters the comparisons only; MNAR results always
-describe the original MI PHQ-9 model. The full integer delta curve -4…4 is always
+Sensitivity settings are `MAR_MI`, `Complete_Case`, `WTMEC2YR_freq_HC0`,
+`Exclude_pregnant` and `BMI_adjusted`. `setting` filters the comparisons only; MNAR results always
+describe the seven lifestyle terms in the primary PHQ-9 model without BMI. The full integer delta curve -4…4 is always
 returned. Grid significance changes can be nonmonotonic and do not establish a
 continuous tipping point. Frequency-weight HC0 results are not complex-survey
 inference, as documented by the source pipeline.
@@ -90,15 +105,15 @@ probabilities. Input gender uses NHANES codes 1/2, and income uses the released
 INDFMPIR range 0–5. Physical activity follows the existing pipeline's unweighted
 moderate + vigorous minute sum and >=150 indicator.
 
-The comparison preset is sleep 8 h/day, sedentary time 4 h/day, activity
-150 min/week, full-time employment, and BMI 22. This is an explicit illustrative
+The optional legacy `bmi` input is ignored. The comparison preset is sleep 8 h/day, sedentary time 4 h/day, activity
+150 min/week and full-time employment. This is an explicit illustrative
 baseline, not a clinical recommendation. It holds age, gender, and income
 constant. Because the requested input omits race/ethnicity, education, and
 marital status, both predictions use Model 1A's reference categories:
 `RIDRETH3=3`, `DMDEDUC2=5`, `DMDMARTZ=1`. The response exposes these assumptions.
 
 `relative_risk_ratio = p / p_baseline`, **not** exp(log-odds difference).
-Each `risk_drivers` item is a behavior/BMI group's contribution to
+Each `risk_drivers` item is a behavior group's contribution to
 `logit(p) - logit(p_baseline)`; the contributions sum to that difference.
 These are model-based cross-sectional depression probabilities, not validated
 clinical predictions or causal effects of changing a behavior.
@@ -116,7 +131,7 @@ independent event counts, both gender subgroups, caching, missing data, MNAR
 curves, risk arithmetic/category boundaries, validation, CORS, and OpenAPI.
 A before/after SHA256 check verifies that source CSVs remain unchanged.
 
-Verified on 2026-12-13 with Python 3.12.6: **107 tests passed with warnings
+Verified on 2026-12-13 with Python 3.12.6: **126 tests passed with warnings
 as errors** across API, dashboard and clustering tests:
 
 ```sh

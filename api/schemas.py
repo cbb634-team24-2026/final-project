@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
-Outcome = Literal["phq9", "general_health", "anxiety"]
+Outcome = Literal["phq9", "general_health", "anxiety", "obesity"]
 Gender = Literal["all", "1", "2"]
 
 
@@ -49,6 +49,7 @@ class RegressionParameters(BaseModel):
     outcome: Outcome = "phq9"
     phq9_threshold: int = Field(10, ge=5, le=15)
     include_diet: bool = False
+    adjust_bmi: bool = False
     age_min: int = Field(20, ge=20, le=80)
     age_max: int = Field(80, ge=20, le=80)
     gender: Gender = "all"
@@ -77,7 +78,7 @@ class RiskProfile(BaseModel):
     sedentary_hrs: float = Field(ge=0, le=24)
     mvpa_min_wk: float = Field(ge=0, le=10080)
     work_status: Literal["Full-time", "Part-time", "Overwork", "Not working"]
-    bmi: float = Field(gt=0, le=100)
+    bmi: float | None = Field(None, gt=0, le=100, description="Legacy input, ignored by Model 1A")
     age: int = Field(ge=20, le=80)
     gender: Literal[1, 2]
     indfmpir: float = Field(ge=0, le=5)

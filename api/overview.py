@@ -27,7 +27,7 @@ VARIABLE_SPECS = [
     ("DMDHHSIZ", "Household size", "DEMO_L", "Demographics", "Covariate", "People; 7 means seven or more, not a missing code."),
     ("INDFMPIR", "Income-to-poverty ratio", "DEMO_L", "Demographics", "Covariate", "Ratio; 0–5; values ≥5 are top-coded at 5."),
     ("DMDBORN4", "Country of birth", "DEMO_L", "Demographics", "Covariate", "1 = Born in the United States; 2 = Born elsewhere."),
-    ("BMI", "Body mass index", "BMX_L", "Health & Psych", "Covariate", "kg/m²; observed examination measurement. BMI is a regression covariate and an external variable in lifestyle-only clustering."),
+    ("BMI", "Body mass index", "BMX_L", "Health & Psych", "Health Outcome", "kg/m². Obesity is BMI ≥30. BMI categories adjust only sensitivity models for other outcomes. External in lifestyle-only clustering."),
     ("phq9_score", "Depressive symptom score", "DPQ_L", "Health & Psych", "Health Outcome", "PHQ-9 points, 0–27; sum of all nine DPQ items, each 0–3; requires all items. Depression cutoff ≥10 by default."),
     ("general_health", "Self-rated general health", "HUQ_L", "Health & Psych", "Health Outcome", "1 = Excellent; 2 = Very good; 3 = Good; 4 = Fair; 5 = Poor. Regression outcome: 4/5 versus 1–3; codes 7/9 are missing."),
     ("anxiety_frequency", "Anxiety frequency", "FNQ_L", "Health & Psych", "Health Outcome", "FNQ510 recoded: never = 0, a few times/year = 1, monthly = 2, weekly = 3, daily = 4. API binary outcome: FNQ510 in [1,2]."),

@@ -32,7 +32,7 @@ RAW_PATH = ROOT / "final-project-data_processing" / "nhanes_clean.csv"
 PRECOMPUTED = (
     "missingness_breakdown.csv", "missingness_mechanism_tests.csv",
     "imputation_diagnostics.csv", "analysis1_forest_results.csv",
-    "sensitivity_3a_comparisons.csv", "sensitivity_3a_mnar_tipping.csv",
+    "sensitivity_3a_comparisons.csv", "sensitivity_3a_mnar_tipping.csv", "sensitivity_bmi_adjusted.csv",
 )
 FIT_LOCK = RLock()  # threadpool_limits changes process-wide BLAS settings.
 app = FastAPI(title="NHANES Analysis API", version="1.0.0")
@@ -112,7 +112,7 @@ def analytic_datasets(signature):
 
 
 @lru_cache(maxsize=128)
-def live_regression(outcome, threshold, diet, age_min, age_max, gender, signature):
+def live_regression(outcome, threshold, diet, age_min, age_max, gender, signature, adjust_bmi=False):
     with FIT_LOCK, threadpool_limits(limits=1):
         engine = pipeline(gender)
         fits = []
@@ -121,13 +121,10 @@ def live_regression(outcome, threshold, diet, age_min, age_max, gender, signatur
             if gender != "all":
                 keep &= features.RIAGENDR.eq(int(gender))
             a = features.loc[keep].copy()
-            if outcome == "phq9":
-                a["api_outcome"] = a.phq9_score.ge(threshold).astype(float).where(a.phq9_score.notna())
-            elif outcome == "anxiety":
-                a["api_outcome"] = a.FNQ510.isin([1, 2]).astype(float).where(a.FNQ510.isin([1, 2, 3, 4, 5]))
-            else:
-                a["api_outcome"] = a.poor_general_health
-            fits.append(engine.fit_model(a, "api_outcome", diet=diet))
+            target = engine.MODELS[outcome][0]
+            if outcome == "phq9" and threshold != 10:
+                a[target] = a.phq9_score.ge(threshold).astype(float).where(a.phq9_score.notna())
+            fits.append(engine.fit_model(a, target, diet=diet, adjust_bmi=adjust_bmi))
         return records(engine.add_references(engine.pool_fits(fits)))
 
 
@@ -160,25 +157,29 @@ def missingness(module: str | None = None, include_imputation_diag: bool = True)
 @router.get("/analysis1/regression", response_model=RegressionResponse)
 def regression(outcome: Outcome = "phq9", phq9_threshold: int = Query(10, ge=5, le=15),
                include_diet: bool = False, age_min: int = Query(20, ge=20, le=80),
-               age_max: int = Query(80, ge=20, le=80), gender: Gender = "all"):
+               age_max: int = Query(80, ge=20, le=80), gender: Gender = "all",
+               adjust_bmi: bool = False):
+    if adjust_bmi and outcome == "obesity":
+        raise HTTPException(422, "BMI defines obesity and cannot also be a predictor.")
     if age_min > age_max:
         raise HTTPException(422, "age_min must be less than or equal to age_max")
-    params = RegressionParameters(outcome=outcome, phq9_threshold=phq9_threshold,
+    threshold = phq9_threshold if outcome == "phq9" else 10
+    params = RegressionParameters(outcome=outcome, phq9_threshold=threshold, adjust_bmi=adjust_bmi,
                                   include_diet=include_diet, age_min=age_min, age_max=age_max, gender=gender)
-    model = ("1C" if include_diet else "1A") if outcome == "phq9" else (
-        "1B" if outcome == "general_health" and not include_diet else outcome + ("_diet" if include_diet else ""))
-    fast = (phq9_threshold == 10 and age_min == 20 and age_max == 80 and gender == "all"
-            and model in ["1A", "1B", "1C"])
+    _, primary, extension = pipeline().MODELS[outcome]
+    model = extension if include_diet else primary
+    fast = threshold == 10 and age_min == 20 and age_max == 80 and gender == "all"
     omitted = []
     if fast:
-        table = read_csv(DATA_DIR / "analysis1_forest_results.csv")
+        filename = "sensitivity_bmi_adjusted.csv" if adjust_bmi else "analysis1_forest_results.csv"
+        table = read_csv(DATA_DIR / filename)
         result = records(table.loc[table.model.eq(model)])
         if not result:
             raise HTTPException(503, f"Precomputed Model {model} is unavailable")
     else:
         signature = data_signature()  # Always check files, even on cache hits.
         try:
-            result = live_regression(outcome, phq9_threshold, include_diet, age_min, age_max, gender, signature)
+            result = live_regression(outcome, threshold, include_diet, age_min, age_max, gender, signature, adjust_bmi)
         except (ValueError, RuntimeError, np.linalg.LinAlgError, PerfectSeparationWarning) as exc:
             raise HTTPException(422, f"Cannot estimate this subgroup model: {exc}") from exc
         if gender != "all":
@@ -203,11 +204,9 @@ def sensitivity(setting: str | None = None, mnar_delta: int = Query(0, ge=-4, le
 
 def profile_terms(profile):
     sleep = "<7h" if profile.sleep_hrs < 7 else ">9h" if profile.sleep_hrs > 9 else "7-9h"
-    bmi = ("Underweight (<18.5)" if profile.bmi < 18.5 else "Normal (18.5-24.9)"
-           if profile.bmi < 25 else "Overweight (25-29.9)" if profile.bmi < 30 else "Obese (>=30)")
     work = {"Full-time": "Full-time (35-45h)", "Part-time": "Part-time (<35h)",
             "Overwork": "Overwork (>45h)", "Not working": "Not working"}[profile.work_status]
-    return {f"sleep_cat[{sleep}]": 1.0, f"bmi_cat[{bmi}]": 1.0, f"work_hours_cat[{work}]": 1.0,
+    return {f"sleep_cat[{sleep}]": 1.0, f"work_hours_cat[{work}]": 1.0,
             "sedentary_hrs_day": profile.sedentary_hrs,
             "meets_pa_guidelines": float(profile.mvpa_min_wk >= 150)}
 
@@ -222,7 +221,7 @@ def risk_calculator(profile: RiskProfile):
     if any(term not in beta or not np.isfinite(beta[term]) for term in required):
         raise HTTPException(503, "The precomputed Model 1A coefficient vector is incomplete or invalid")
     baseline = profile.model_copy(update=dict(sleep_hrs=8, sedentary_hrs=4, mvpa_min_wk=150,
-                                               work_status="Full-time", bmi=22))
+                                               work_status="Full-time", bmi=None))
     reference_terms = {f"{col}[{cats[0]}]" for col, cats in pipeline().CATEGORIES.items()}
 
     def coefficient(term):
@@ -236,7 +235,7 @@ def risk_calculator(profile: RiskProfile):
 
     probability, base_probability = float(expit(score(personal))), float(expit(score(reference)))
     drivers = []
-    for group in ["sleep_cat", "sedentary_hrs_day", "meets_pa_guidelines", "work_hours_cat", "bmi_cat"]:
+    for group in ["sleep_cat", "sedentary_hrs_day", "meets_pa_guidelines", "work_hours_cat"]:
         def contribution(terms):
             return sum(coefficient(k) * v for k, v in terms.items() if k.split("[")[0] == group)
 
@@ -247,7 +246,7 @@ def risk_calculator(profile: RiskProfile):
                 baseline_profile=baseline, assumed_covariates={"RIDRETH3": 3, "DMDEDUC2": 5, "DMDMARTZ": 1},
                 interpretation="Model-based cross-sectional PHQ-9 >=10 probability; not a validated clinical prediction. "
                 "Relative risk ratio is predicted_probability / baseline_probability, not an odds ratio. "
-                "Age, gender, and income are held fixed; unprovided covariates use model reference categories.")
+                "BMI is ignored. Age, gender and income are held fixed. Other covariates use reference categories.")
 
 
 # Clustering is complete-case and unweighted; its feature weights are distance weights.
