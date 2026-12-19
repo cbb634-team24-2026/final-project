@@ -22,28 +22,35 @@ uvicorn api.main:app --reload
 ```
 
 The default API is `http://127.0.0.1:8000/api/v1`. Set `NHANES_API_BASE` before
-launching or edit **API URL** in the sidebar. **Refresh Data** clears successful
+launching or click **API** on the right of the sticky navigation bar and edit
+**API URL**. Press Enter to apply the address. **Refresh Data** clears cached
 GET responses and checks the connection again.
 
 ## Interface
 
-| Tab | Controls and outputs |
+The cover introduces Team 24 (Liam Lian and Tailei Liu). Scroll down to reveal
+the research question, scroll up to return to the title, or use the arrow to
+jump to Overview. Reduced motion keeps the cover static.
+
+The four sections appear on one page in the order of the analyses in the
+root README. The sticky navigation links to each heading without rerunning
+the dashboard. Scrolling respects the browser's reduced-motion setting.
+
+| Section | Controls and outputs |
 | --- | --- |
-| Overview & Variables | Adult cohort KPIs, eligibility branches, module/variable completeness, Sankey, Treemap, six baseline histograms and a domain-filtered variable dictionary |
-| 01 · MI & Sensitivity (Analysis 1) | Five-setting depression forest plot including BMI adjustment, MNAR shifts from −4 to +4, p-value trajectories and significance flips. Expand **Missingness Mechanism & Imputation Diagnostics** below the charts for both tables. |
-| 02 · Multivariable Regression (Analysis 2) | Outcome, PHQ-9 cutoff, diet, age and gender controls; mode badge; analytic N, mean events and imputation count; model specification, lifestyle and covariate forests, four-outcome comparison, BMI sensitivity and full coefficient table |
-| 03 · Lifestyle Clustering (Analysis 3) | Feature set, cluster count and weighting controls, clustering metrics, cluster descriptions, feature heatmap, PCA projection, external comparisons, k curves and Table 1 |
+| Overview & Variables | Preparation flow, interactive cleaning example, eligibility branches, missingness by type, a full-width Sankey and six baseline histograms |
+| 01 · MI & Sensitivity (Analysis 1) | Five-setting depression forest plot including BMI adjustment, MNAR shifts from −4 to +4, p-value trajectories and significance flips |
+| 02 · Multivariable Regression (Analysis 2) | Outcome, PHQ-9 cutoff, diet, age and gender controls, mode badge, analytic N, mean events, imputation count, model specification, lifestyle and covariate forests and four-outcome comparison |
+| 03 · Lifestyle Clustering (Analysis 3) | Feature set, cluster count and weighting controls, clustering metrics, cluster descriptions, feature heatmap, PCA projection and external comparisons |
 
-After Overview, the three analysis tabs follow Sections **6.1, 6.2 and 6.3** of the root README.
-Overview shows normalized missingness by module or core variable. Analysis 1
-opens with the sensitivity comparison and MNAR curves. The two diagnostic
-tables cover all modules and share one collapsed panel at the bottom.
-Analysis 3 retrieves clustering results from `/clustering/profiles`.
-
-The sidebar contains the API connection badge, cohort N, editable API URL, and
-Refresh Data. The interface has no caption elements, JSON displays, or model
-interpretation callouts. The variable dictionary, full coefficients, k/weight diagnostics and Table 1 are collapsible.
-Operational errors and empty-data messages remain visible when needed.
+The default view omits the variable dictionary, missingness and imputation
+diagnostics, full coefficients and nested BMI comparison, k and weighting
+diagnostics, and original-scale Table 1. It skips the diagnostics-only
+`/missingness` request. The API indicator reflects the most recent uncached
+`/health` check on each dashboard run. Green indicates a successful check
+and red indicates a failed check. Open the indicator to see the connection
+status and Cohort N. If the check fails, the menu remains available to
+correct the URL or retry.
 
 Custom CSS in `app.py` tightens top spacing to 1.5rem, hides heading anchors and
 Streamlit menu/deploy controls, and gives bordered containers a 10px radius.
@@ -70,14 +77,9 @@ filters for all four outcomes (depression, fair/poor general health, frequent an
 The other three requests send the default cutoff of 10. Each exposure counts
 toward the summary only if all four p-values are below 0.05 and the odds
 ratios are on the same side of 1. The diet model uses total sugars as a
-percentage of energy and fiber per 1,000 kcal. The table reports FMI as a
-percentage and highlights rows with p < 0.05.
+percentage of energy and fiber per 1,000 kcal.
 
-The primary forest shows seven lifestyle contrasts. BMI ≥30 kg/m² defines
-obesity. For the other three outcomes, open **Full Coefficient Table** and
-select **Compare with BMI-adjusted sensitivity model** for side-by-side ORs,
-95% CIs and p-values under identical filters. The comparison adds BMI
-categories with 18.5 to <25 kg/m² as the reference.
+The primary forest shows seven lifestyle contrasts. BMI ≥30 kg/m² defines obesity.
 
 The sensitivity setting filters comparisons; the backend's full MNAR curve
 is retained. Drag the red pin or its dashed line to preview a shift. On release,
@@ -113,11 +115,8 @@ External charts show age, income, BMI, PHQ-9 and the proportion reporting
 fair/poor health (4/5), with observed denominators and BH q-values. Input
 variables have no external p-values. The `all` feature set displays a warning
 that health differences cannot be independent validation; `lifestyle_demo`
-also identifies demographics as inputs. Table 1 can be filtered by variable role.
-
-The k curves always use lifestyle/equal-feature fits, while the nine weighting
-comparisons use the selected k. Default cards and cluster shares come from the
-API.
+also identifies demographics as inputs. All clustering results come
+from `/clustering/profiles`.
 
 ## Verification
 
@@ -130,8 +129,10 @@ pytest tests/test_dashboard.py -q
 
 Run the full suite with `pytest -q -W error tests cluster-analysis/test_clustering.py`.
 
-The dashboard tests check all six GET endpoints, tab order, controls, KPI labels,
-the five sensitivity settings, MNAR delta +2 and both diagnostic tables.
+The dashboard tests check section order, navigation targets, chart counts,
+controls, KPI labels, all five sensitivity settings and MNAR delta +2.
+Separate tests call `main(show_details=True)` to exercise the retained panels
+and the sixth GET endpoint. AppTest cannot verify browser scrolling.
 They also cover the four-outcome comparison, BMI adjustment controls, regression subgroups, baseline and exploratory cards, feature ranking, row wrapping, request reuse, raw-scale hover data,
 external-test roles, refresh and caching, API URL changes and error messages.
 Backend tests cover the risk calculator separately. Static checks
@@ -176,3 +177,20 @@ meaningful-name/code tables and hover, shared p/q formatting, significant-row
 tints, transparent Plotly backgrounds, hidden modebars, fixed non-PCA axes,
 and bordered cards with finding-based subtitles. Explicit overview completeness
 axes retain names plus codes as requested. See the [archived screenshots](previews/README.md) and [independent editorial preview](README-editorial.md).
+
+## Cover image credit
+
+[Lakeside run](assets/lakeside-run.jpg) is original AI-generated artwork made
+for this dashboard with OpenAI's built-in image generation tool. It illustrates
+physical activity and does not depict a study participant. No third-party
+photograph, logo or stock asset was used. The original PNG was converted to
+JPEG for delivery. Keep the JPEG alongside [opening.py](opening.py) in the
+assets directory shown above. The component embeds it locally, so the browser
+does not contact an image provider.
+
+<details>
+<summary>Image generation prompt</summary>
+
+Photorealistic editorial sports photograph for a widescreen 16:9 health research website cover. A lone adult woman in a muted coral windbreaker and dark running tights jogs to the right on a lakeside trail at sunrise. Natural athletic stride in side profile, full body, softly backlit, moving ponytail, small but distinct, centered at 76% across the image, feet at 76% of frame height, figure about 32% of frame height. A luminous misty lake with reflections, layers of wooded hills in deep petrol teal, a soft warm glow through haze at upper right. The entire left half is quiet, shadowy deep blue-green forest and lake tones with no focal objects, reserved as negative space for type added later. An atmospheric, serene and expansive scene with subtle film grain, rich tonal depth, realistic natural textures and restrained color. Edge-to-edge photograph only. No writing, graphics, logos, borders or watermark.
+
+</details>

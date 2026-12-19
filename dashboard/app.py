@@ -1,5 +1,6 @@
 """English-only Streamlit dashboard; all analysis data comes from HTTP APIs."""
 from html import escape
+from inspect import signature
 import math
 import os
 import re
@@ -11,15 +12,19 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import streamlit as st
 
+if __package__:
+    from .cleaning_story import cleaning_story
+    from .opening import dashboard_opening
+else:
+    from cleaning_story import cleaning_story
+    from opening import dashboard_opening
+
 API_BASE = os.getenv("NHANES_API_BASE", "http://127.0.0.1:8000/api/v1").rstrip("/")
 OUTCOMES = {"phq9": "Depression PHQ-9", "general_health": "Poor General Health",
             "anxiety": "Anxiety", "obesity": "Obesity (BMI ≥ 30)"}
 GENDERS = {"all": "All", "1": "Male", "2": "Female"}
 SETTINGS = {"MAR_MI": "MAR (MI)", "BMI_adjusted": "BMI-adjusted", "Complete_Case": "Complete Case",
             "WTMEC2YR_freq_HC0": "Weighted (HC0)", "Exclude_pregnant": "Exclude Pregnant"}
-TABS = ["Overview & Variables", "01 · MI & Sensitivity (Analysis 1)",
-        "02 · Multivariable Regression (Analysis 2)",
-        "03 · Lifestyle Clustering (Analysis 3)"]
 LABELS = {
     "sleep_cat[<7h]": "Sleep | <7 h", "sleep_cat[>9h]": "Sleep | >9 h",
     "work_hours_cat[Not working]": "Work | Not working",
@@ -61,9 +66,7 @@ html, body, [data-testid="stAppViewContainer"] {
 [data-testid="stMainBlockContainer"] { padding-top: 1.5rem; padding-bottom: 2rem; }
 a.header-anchor, [data-testid="stHeaderActionElements"],
 [data-testid="stMainMenu"], #MainMenu, [data-testid="stAppDeployButton"], footer { display: none !important; }
-[data-testid="stHeader"] { background: transparent; height: 1.5rem; }
-[data-testid="stSidebar"] { background: #F1F5F9; border-right: 1px solid #E2E8F0; }
-[data-testid="stSidebarContent"] { padding-top: 1.5rem; }
+[data-testid="stHeader"] { background: #F8FAFC; height: 1.5rem; min-height: 1.5rem; }
 h1, h2, h3, h4 { color: #0F172A !important; letter-spacing: -0.025em; }
 h1 { font-size: 2rem !important; font-weight: 750 !important; padding-top: 0 !important; }
 h3 { font-size: 1.05rem !important; font-weight: 650 !important; }
@@ -73,11 +76,65 @@ h3 { font-size: 1.05rem !important; font-weight: 650 !important; }
 }
 [data-testid="stMetricValue"] { color: #0F172A; font-size: 1.9rem; font-weight: 700; }
 [data-testid="stMetricLabel"] { color: #334155; font-size: 0.8rem; }
-[data-testid="stTabs"] [role="tablist"] { gap: .7rem; border-bottom: 1px solid #E2E8F0; }
-[data-testid="stTabs"] [role="tab"] { flex: 1; min-width: 0; height: auto; min-height: 50px; white-space: normal; padding: 0.6rem 0; font-weight: 600; color: #334155; }
-[data-testid="stTabs"] [role="tab"] p { white-space: normal; font-size: 12px; }
-[class*="card_metric_Lifestyle-Clustering-Cohort"] [data-testid="stMetricValue"] p { font-size: 1.35rem !important; }
-[data-testid="stTabs"] [role="tab"][aria-selected="true"] { color: #0D9488; }
+/* Streamlit wraps keyed containers. Stick the outer wrapper so the whole page bounds it. */
+div:has(> .st-key-section_nav) {
+    position: sticky; top: 1.5rem; z-index: 15;
+    background: #FFFFFF; border-bottom: 1px solid #E2E8F0;
+    box-shadow: 0 6px 16px rgba(15,23,42,.05);
+}
+.st-key-section_nav { container: navigation / inline-size; flex-wrap: nowrap; }
+.st-key-section_nav > div:has(> .st-key-nav_links) { min-width: 0; flex: 1 1 0; }
+/* Match the API slot on the left so the four links center on the entire bar.
+   Give that space back first when the links need the width. */
+.st-key-section_nav > .st-key-api_status {
+    flex: 0 0 var(--api-slot, 3.75rem); align-items: center; justify-content: center;
+}
+.st-key-nav_links { padding-inline-start: clamp(0px, 100cqi - 19rem, var(--api-slot, 3.75rem)); }
+.st-key-section_nav nav {
+    display: flex; justify-content: safe center; gap: .5rem; padding: .55rem;
+    overflow-x: auto; white-space: nowrap;
+}
+.st-key-section_nav nav a {
+    padding: .5rem 1rem; border-radius: 8px; color: #334155;
+    font-size: .875rem; line-height: 1.5; font-weight: 650; text-decoration: none;
+}
+.st-key-section_nav nav a:hover, .st-key-section_nav nav a:focus-visible {
+    color: #115E59; background: #CCFBF1;
+}
+.st-key-section_nav nav a:focus-visible { outline: 2px solid #0F766E; }
+.st-key-section_nav nav a[aria-disabled] { color: #64748B; background: none; }
+.st-key-api_status button::before {
+    content: ""; flex: 0 0 .625rem; height: .625rem; margin-right: .2rem;
+    border-radius: 50%; background: #16A34A; box-shadow: 0 0 0 3px #DCFCE7;
+}
+.st-key-section_nav:has(nav[data-offline]) .st-key-api_status button::before {
+    background: #DC2626; box-shadow: 0 0 0 3px #FEE2E2;
+}
+/* Keep the connection control in view when the analysis sections are unavailable. */
+.st-key-connection_error { min-height: calc(100svh - 6rem); }
+[class*="st-key-section_"] h2[id] { scroll-margin-top: 6rem; font-size: 1.45rem; }
+@media (prefers-reduced-motion: no-preference) {
+    .stMain:has(.st-key-section_nav) { scroll-behavior: smooth; }
+}
+@container navigation (max-width: 34rem) {
+    .st-key-section_nav > div { --api-slot: 3.25rem; }
+    .st-key-section_nav nav { gap: .24rem; padding: .55rem .125rem; }
+    .st-key-section_nav nav a { padding: .5rem clamp(0px, 4cqi - .92rem, .25rem); font-size: clamp(.72rem, 3.3cqi, .82rem); }
+}
+@container navigation (max-width: 22rem) {
+    .st-key-section_nav > div { --api-slot: 2.25rem; }
+    .st-key-nav_links { padding-inline-start: clamp(0px, 100cqi - 17.75rem, var(--api-slot)); }
+    /* Keep the button name available to assistive technology beside the dot and chevron. */
+    .st-key-api_status button p {
+        position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+    }
+}
+@media (max-width: 22rem) {
+    /* Use the phone's page gutters for the bar only. */
+    div:has(> .st-key-section_nav) {
+        margin-inline: -1rem; width: calc(100% + 2rem); max-width: none;
+    }
+}
 [data-testid="stButton"] button { border-radius: 8px; }
 .status-badge { display: inline-flex; align-items: center; gap: .45rem; border-radius: 999px;
     padding: .4rem .8rem; font-size: .8rem; font-weight: 650; line-height: 1.3; }
@@ -85,14 +142,44 @@ h3 { font-size: 1.05rem !important; font-weight: 650 !important; }
 .status-badge.live { color: #334155; background: #E2E8F0; }
 .status-badge.offline { color: #BE123C; background: #FFE4E6; }
 .status-dot { width: .4rem; height: .4rem; border-radius: 50%; background: currentColor; }
+/* Let the title wrap before moving the status to its own right-aligned line. */
+.st-key-cluster_heading > .stElementContainer { flex-basis: min-content; }
+.st-key-cluster_heading > :last-child { margin-inline-start: auto; }
 .st-key-card_reg_spec .katex-display { margin: .2rem 0 .55rem; }
 .st-key-card_reg_spec p { text-wrap: pretty; }
 [class*="st-key-card_exploratory_"] h3 {
     font-size: .92rem !important; padding-top: 0 !important; text-wrap: balance;
 }
 [class*="st-key-card_exploratory_"] p { text-wrap: balance; }
-@media (min-width: 641px) {
-    .st-key-card_reg_controls .st-key-diet { padding-top: 1.75rem; }
+.st-key-reg_panel { container: regression / inline-size; }
+.st-key-reg_metrics .stMetric > div { display: grid; justify-items: center; }
+.st-key-card_reg_controls {
+    container: controls / inline-size;
+    padding-inline: clamp(1rem, 2.5cqi, 2rem);
+    padding-block: 1.75rem 1rem;
+    row-gap: clamp(.875rem, 1.5cqi, 1.25rem);
+}
+.st-key-threshold .stSlider > label { width: fit-content; gap: .375rem; }
+/* Reserve the same label column for both tracks, including the cutoff help button. */
+@container controls (min-width: 26rem) {
+    .st-key-card_reg_controls .stHorizontalBlock {
+        position: relative; inset-inline-start: clamp(.25rem, 1cqi, .5rem);
+    }
+    .st-key-card_reg_controls .st-key-diet { margin-inline: auto; }
+    .st-key-card_reg_controls .stSlider > label { width: fit-content; justify-self: center; }
+    .st-key-card_reg_controls .stSlider {
+        position: relative; inset-inline-end: clamp(.375rem, 1.25cqi, .75rem);
+        display: grid; grid-template-columns: clamp(7rem, 18cqi, 10rem) minmax(0, 1fr);
+        align-items: center; column-gap: clamp(1.125rem, 2.5cqi, 1.625rem); min-height: 4.5rem;
+    }
+}
+@container regression (max-width: 44rem) {
+    .st-key-reg_panel .stColumn:has(.st-key-card_reg_controls, .st-key-reg_metrics) {
+        min-width: 100%;
+    }
+}
+@container controls (width < 26rem) {
+    .st-key-card_reg_controls .stColumn { min-width: 100%; }
 }
 .mnar-pin {
     position: absolute; z-index: 5; width: 24px; transform: translateX(-50%);
@@ -117,9 +204,69 @@ h3 { font-size: 1.05rem !important; font-weight: 650 !important; }
 @media (max-width: 900px) {
     h1 { font-size: 1.6rem !important; }
     [data-testid="stMetricValue"] { font-size: 1.6rem; }
-    [data-testid="stTabs"] [role="tablist"] { gap: .8rem; }
 }
 </style>
+"""
+
+
+# Native anchors handle the jump. While charts load, correct only changes
+# to the reachable destination, never the intermediate smooth-scroll positions.
+SECTION_NAV_JS = """
+export default function({parentElement}) {
+    const nav = parentElement.querySelector("nav");
+    const main = parentElement.closest("main");
+    const content = main?.querySelector(".stMainBlockContainer");
+    if (!nav || !content) return;
+    nav.disposeNavigation?.();
+    let cancel = () => {};
+    nav.onclick = event => {
+        const link = event.target.closest("a");
+        if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        cancel();
+        const id = link.hash.slice(1);
+        const destination = () => {
+            const heading = document.getElementById(id);
+            if (!heading) return null;
+            const margin = parseFloat(getComputedStyle(heading).scrollMarginTop) || 0;
+            const top = heading.getBoundingClientRect().top - main.getBoundingClientRect().top;
+            return Math.round(Math.min(main.scrollTop + top - margin, main.scrollHeight - main.clientHeight));
+        };
+        let last = destination();
+        // A premature hash would trigger a late jump even after manual scrolling.
+        if (last === null) event.preventDefault();
+        let timer;
+        const observer = new ResizeObserver(() => {
+            clearTimeout(timer);
+            timer = setTimeout(() => {
+                const next = destination();
+                if (next === null || (last !== null && Math.abs(next - last) < 2)) return;
+                if (last === null && location.hash !== link.hash) location.hash = link.hash;
+                else document.getElementById(id).scrollIntoView({block: "start"});
+                last = next;
+            }, 180);
+        });
+        observer.observe(content);
+        const inputs = new AbortController();
+        const limit = setTimeout(() => cancel(), 10000);
+        cancel = () => {
+            clearTimeout(timer);
+            clearTimeout(limit);
+            observer.disconnect();
+            inputs.abort();
+        };
+        window.addEventListener("hashchange", () => {
+            if (location.hash !== link.hash) cancel();
+        }, {signal: inputs.signal});
+        for (const type of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+            window.addEventListener(type, cancel, {capture: true, passive: true, signal: inputs.signal});
+        }
+    };
+    nav.disposeNavigation = () => {
+        cancel();
+        nav.onclick = null;
+    };
+    return nav.disposeNavigation;
+}
 """
 
 
@@ -310,10 +457,19 @@ def style_chart(fig, height=500):
     return fig
 
 
-def render_chart(fig, key, *, scatter=False):
+def accessible_name(element, text):
+    # Older supported Streamlit releases do not accept alt on data displays.
+    return {"alt": text} if "alt" in signature(element).parameters else {}
+
+
+def render_table(table, alt):
+    st.dataframe(table, hide_index=True, width="stretch", **accessible_name(st.dataframe, alt))
+
+
+def render_chart(fig, key, alt, *, scatter=False):
     fig.update_xaxes(fixedrange=not scatter)
     fig.update_yaxes(fixedrange=not scatter)
-    st.plotly_chart(fig, width="stretch", theme=None, key=key,
+    st.plotly_chart(fig, width="stretch", theme=None, key=key, **accessible_name(st.plotly_chart, alt),
                     config={"displayModeBar": False, "scrollZoom": False})
 
 
@@ -441,7 +597,8 @@ def comparison_forest(models, threshold):
     for i in range(0, len(terms), 2):
         fig.add_hrect(y0=i - .5, y1=i + .5, fillcolor="rgba(100,116,139,0.055)", line_width=0, layer="below")
     fig.update_layout(legend=dict(orientation="h", x=.5, xanchor="center", y=-.11, yanchor="top"))
-    render_chart(style_chart(fig, 650), "reg_cross_outcome")
+    render_chart(style_chart(fig, 650), "reg_cross_outcome",
+                 "Lifestyle odds ratios and confidence intervals across the four health outcomes")
 
 
 def cross_outcome_card(base, selected, payload, queries, threshold):
@@ -462,15 +619,21 @@ def cross_outcome_card(base, selected, payload, queries, threshold):
         comparison_forest(models, threshold)
 
 
-def regression_tab(base):
-    with st.container(border=True, key="card_reg_controls"):
-        outcome_col, cutoff_col, gender_col = st.columns(3)
+def regression_section(base, *, show_details):
+    with st.container(key="reg_panel"):
+        controls, summary = st.columns([72, 28])
+    with controls, st.container(border=True, key="card_reg_controls", height="stretch", vertical_alignment="center"):
+        outcome_col, gender_col, diet_col = st.columns([1.8, 1.05, 1.15], gap="xsmall", vertical_alignment="bottom")
         outcome = outcome_col.selectbox("Health Outcome", list(OUTCOMES), format_func=OUTCOMES.get, key="outcome")
-        threshold = cutoff_col.slider("PHQ-9 Cutoff", 5, 15, 10, disabled=outcome != "phq9", key="threshold")
         gender = gender_col.selectbox("Gender", list(GENDERS), format_func=GENDERS.get, key="reg_gender")
-        age_col, diet_col = st.columns([2, 1], vertical_alignment="center")
-        age_min, age_max = age_col.slider("Age Range", 20, 80, (20, 80), key="ages")
-        diet = diet_col.checkbox("Include Diet Covariates", key="diet")
+        diet = diet_col.checkbox("Include Diet Covariates", key="diet", wrap=True)
+        threshold = st.slider(
+            "PHQ-9 Cutoff", 5, 15, 10, disabled=outcome != "phq9", key="threshold",
+            help="The nine-item Patient Health Questionnaire (PHQ-9) screens for depressive symptoms "
+                 "over the past two weeks. Scores range from 0 to 27. For the depression outcome, "
+                 "a score at or above the cutoff counts as a positive screen.",
+        )
+        age_min, age_max = st.slider("Age Range", 20, 80, (20, 80), key="ages")
     queries = {
         key: dict(outcome=key, phq9_threshold=threshold if key == "phq9" else 10,
                   include_diet=diet, age_min=age_min, age_max=age_max, gender=gender)
@@ -484,9 +647,14 @@ def regression_tab(base):
         st.info("No coefficients are available for this model.")
         return
     first, events = rows[0], rows[0]["events_per_imputation"]
-    metric_cards([("Analytic N", f"{first['N']:,.0f}"),
-                  ("Mean Events", f"{sum(events) / len(events):,.1f}" if events else "-"),
-                  (f"Imputations (m={first['m']})", str(first["m"]))])
+    with summary, st.container(key="reg_metrics", gap="xsmall", height="stretch"):
+        for label, value in [
+            ("Analytic N", f"{first['N']:,.0f}"),
+            ("Mean Events", f"{sum(events) / len(events):,.1f}" if events else "-"),
+            (f"Imputations (m={first['m']})", str(first["m"])),
+        ]:
+            with st.container(border=True, key=f"card_metric_{label}", height="stretch", vertical_alignment="center"):
+                st.metric(label, value)
     data = frame(rows)
     adjusted = data.loc[~data.core_exposure & ~data.is_reference & data.term.ne("Intercept")].copy()
     adjusted["label"] = adjusted.term.map(variable_label)
@@ -510,10 +678,13 @@ def regression_tab(base):
                 references = data.loc[data.is_reference & data.term_group.isin(adjusted.term_group), "term"]
                 st.markdown("**Reference groups** · " + " · ".join(
                     variable_label(term).split(" · ")[-1] for term in references))
-            render_chart(forest_plot(estimates), "reg_forest")
+            render_chart(forest_plot(estimates), "reg_forest",
+                         "Odds ratios and confidence intervals for the selected regression terms")
     cross_outcome_card(base, outcome, payload, queries, threshold)
+    if not show_details:
+        return
     with st.expander("Full Coefficient Table"):
-        st.dataframe(coefficient_table(rows), hide_index=True, width="stretch")
+        render_table(coefficient_table(rows), "Model coefficients, odds ratios and imputation uncertainty")
         if outcome != "obesity" and st.checkbox("Compare with BMI-adjusted sensitivity model", key="reg_bmi_check"):
             sensitivity = load_data(base, "/analysis1/regression", **queries[outcome], adjust_bmi=True)
             if sensitivity and sensitivity["results"]:
@@ -525,9 +696,9 @@ def regression_tab(base):
                         lambda r: f"{r.OR:.2f} ({r.CI_low:.2f}–{r.CI_high:.2f})", axis=1)
                     columns[f"{label} p-value"] = core.p_value
                 paired = pd.DataFrame(columns).rename_axis("Exposure").reset_index()
-                st.dataframe(styled_table(paired, variable_columns=["Exposure"],
+                render_table(styled_table(paired, variable_columns=["Exposure"],
                                           p_columns=["Primary p-value", "BMI-adjusted p-value"]),
-                             hide_index=True, width="stretch")
+                             "Primary and BMI-adjusted estimates for each lifestyle exposure")
 
 
 def sensitivity_plot(data, settings):
@@ -692,7 +863,7 @@ def exposure_picker(terms):
                                on_change=sync_exposure_selection, args=(widget_keys,))]
 
 
-def sensitivity_tab(base):
+def sensitivity_section(base, *, show_details):
     delta = selected_mnar_delta()
     comparison_card = st.container(border=True, key="card_comparisons")
     with comparison_card:
@@ -715,7 +886,8 @@ def sensitivity_tab(base):
             st.markdown("**Depression (PHQ-9 ≥ 10)** · Only the BMI-adjusted check adds BMI categories.")
             if len(settings) > 1:
                 takeaway(f"**{stable} core terms retain the same direction** across {len(settings)} selected analysis settings.")
-            render_chart(sensitivity_plot(data, settings), "sensitivity_forest")
+            render_chart(sensitivity_plot(data, settings), "sensitivity_forest",
+                         "Depression odds ratios across the selected sensitivity settings")
     with st.container(border=True, key="card_mnar"):
         st.subheader("MNAR Tipping Points")
         st.markdown("Drag the pin or dashed line and release to snap to the nearest integer (−4 to +4). Click a point to jump there.")
@@ -741,6 +913,7 @@ def sensitivity_tab(base):
                 fig.update_yaxes(title="p-value", range=[-0.02, 1.02])
                 fig.update_layout(clickmode="event+select", legend=dict(orientation="h", y=-0.24, font_size=11))
                 st.plotly_chart(style_chart(fig, 520), key="mnar_curve", width="stretch", theme=None,
+                                **accessible_name(st.plotly_chart, "Exposure p-values across MNAR shifts from −4 to +4"),
                                 on_select="rerun", selection_mode=("points",),
                                 config={"displayModeBar": False, "scrollZoom": False})
                 pin = st.components.v2.component("mnar_delta_pin", js=MNAR_PIN_JS, isolate_styles=False)
@@ -758,9 +931,13 @@ def sensitivity_tab(base):
             table["Exposure"] = table.Exposure.map(display_name)
             def highlight_flip(row):
                 return ["background-color: #FFE4E6; color: #9F1239" if row["Significance Flip"] else ""] * len(row)
-            st.dataframe(styled_table(table, p_columns=["p-value", "Baseline p-value"],
+            render_table(styled_table(table, p_columns=["p-value", "Baseline p-value"],
                 number_columns=["OR", "CI Lower", "CI Upper"], effect_columns=("OR", "CI Lower", "CI Upper")).apply(highlight_flip, axis=1),
-                hide_index=True, width="stretch")
+                         "Odds ratios, p-values and significance changes at the selected MNAR shift")
+
+    if show_details:
+        with st.expander("Missingness Mechanism & Imputation Diagnostics"):
+            missingness_diagnostics(base)
 
 
 def missingness_diagnostics(base):
@@ -775,8 +952,8 @@ def missingness_diagnostics(base):
         if tests.empty:
             st.info("No mechanism tests available.")
         else:
-            st.dataframe(styled_table(tests, variable_columns=["Variable"], p_columns=["LR p-value", "BH q-value"]),
-                         hide_index=True, width="stretch")
+            render_table(styled_table(tests, variable_columns=["Variable"], p_columns=["LR p-value", "BH q-value"]),
+                         "Likelihood ratio tests and corrected q-values for missingness")
 
     with st.container(border=True, key="card_diagnostics"):
         st.subheader("Imputation Diagnostics")
@@ -787,9 +964,9 @@ def missingness_diagnostics(base):
         if diagnostics.empty:
             st.info("No imputation diagnostics available.")
         else:
-            st.dataframe(styled_table(diagnostics, variable_columns=["Variable"], count_columns=["Imputed N"],
+            render_table(styled_table(diagnostics, variable_columns=["Variable"], count_columns=["Imputed N"],
                                       number_columns=list(columns.values())[2:]),
-                         hide_index=True, width="stretch")
+                         "Observed and imputed variable summaries")
 
 
 CLUSTER_UNITS = {
@@ -834,8 +1011,10 @@ def exploratory_cluster_cards(clusters, heat):
                     st.markdown(f"**{name} ({feature.standardized_mean:+.2f} SD)**  \n{cluster_summary(feature)}")
 
 
-def clustering_tab(base):
-    st.subheader("Lifestyle Phenotype Clustering")
+def clustering_section(base, *, show_details):
+    with st.container(horizontal=True, vertical_alignment="center", gap="xsmall", key="cluster_heading"):
+        st.subheader("Lifestyle Phenotype Clustering")
+        status = st.container(width="content")
     modes = {"lifestyle": "Lifestyle only · 10 variables",
              "lifestyle_demo": "Lifestyle + demographics · 18 variables",
              "all": "All features · 23 variables"}
@@ -849,7 +1028,8 @@ def clustering_tab(base):
     payload = load_data(base, "/clustering/profiles", mode=mode, k=k, weighting=weighting)
     if payload is None:
         return
-    badge("Precomputed Clustering" if payload["execution_mode"] == "precomputed" else "Live Clustering", "live")
+    with status:
+        badge("Precomputed Clustering" if payload["execution_mode"] == "precomputed" else "Live Clustering", "live")
     metric = payload["metrics"]
     def number(value, digits=3):
         return f"{value:,.{digits}f}" if value is not None else "-"
@@ -891,7 +1071,8 @@ def clustering_tab(base):
             direction = "above" if peak.standardized_mean > 0 else "below"
             takeaway(f"**Cluster {int(peak.cluster)} shows the largest standardized departure in {variable_label(peak.variable).lower()}** "
                      f"({abs(peak.standardized_mean):.2f} SD {direction} the sample mean).")
-            render_chart(style_chart(fig, max(430, len(features) * 25)), "cluster_heatmap")
+            render_chart(style_chart(fig, max(430, len(features) * 25)), "cluster_heatmap",
+                         "Standardized feature means by cluster relative to the sample")
     with st.container(border=True, key="card_cluster_pca"):
         st.subheader("PCA Projection")
         points, centers = frame(payload["pca"]["points"]), frame(payload["pca"]["centers"])
@@ -912,7 +1093,8 @@ def clustering_tab(base):
             fig.update_yaxes(title=f"PC2 ({variance[1]:.1%} variance)")
             fig.update_layout(legend_groupclick="togglegroup")
             takeaway(f"**The first two components explain {sum(variance):.1%} of variance** in the clustering space.")
-            render_chart(style_chart(fig), "cluster_pca", scatter=True)
+            render_chart(style_chart(fig), "cluster_pca",
+                         "Participants and cluster centers on the first two principal components", scatter=True)
             st.markdown("Two-dimensional projection of the high-dimensional clustering space; "
                         "up to 1,200 sampled points. X marks each cluster center.")
     with st.container(border=True, key="card_cluster_external"):
@@ -940,12 +1122,15 @@ def clustering_tab(base):
             external_tests = external.loc[~external.used_for_clustering].drop_duplicates("variable")
             takeaway(f"**{int(external_tests.bh_q_value.lt(.05).sum())} of {len(external_tests)} displayed external variables have BH q < 0.05**; "
                      "clustering inputs receive no independent tests.")
-            render_chart(style_chart(fig, 620), "cluster_external")
+            render_chart(style_chart(fig, 620), "cluster_external",
+                         "Health and demographic differences across the selected clusters")
             tests = external.drop_duplicates("variable")[["variable", "used_for_clustering", "test", "p_value", "bh_q_value"]]
             table = tests.rename(columns={"variable": "Variable", "used_for_clustering": "Clustering Input",
                 "test": "External Test", "p_value": "p-value", "bh_q_value": "BH q-value"})
-            st.dataframe(styled_table(table, variable_columns=["Variable"], p_columns=["p-value", "BH q-value"]),
-                         hide_index=True, width="stretch")
+            render_table(styled_table(table, variable_columns=["Variable"], p_columns=["p-value", "BH q-value"]),
+                         "External tests and corrected q-values by variable")
+    if not show_details:
+        return
     with st.expander("k = 2..8 Evaluation & Weight Sensitivity"):
         evaluation = frame(payload["k_evaluation"])
         fig = make_subplots(rows=1, cols=2, subplot_titles=["Inertia (SSE)", "Silhouette · Lifestyle / Equal Feature"])
@@ -958,10 +1143,12 @@ def clustering_tab(base):
         fig.update_layout(showlegend=False)
         best = evaluation.loc[evaluation.silhouette.idxmax()]
         takeaway(f"**k = {int(best.k)} has the highest evaluated silhouette ({best.silhouette:.3f})** for lifestyle/equal-feature clustering.")
-        render_chart(style_chart(fig, 360), "cluster_k_evaluation")
-        st.dataframe(styled_table(frame(payload["weighting_comparison"]),
+        render_chart(style_chart(fig, 360), "cluster_k_evaluation",
+                     "Inertia and silhouette scores for two to eight clusters")
+        render_table(styled_table(frame(payload["weighting_comparison"]),
             count_columns=["n_samples", "min_cluster_n", "n_encoded_features", "k", "iterations"],
-            number_columns=["inertia", "silhouette", "calinski_harabasz"], percent_columns=["retention_pct"]), hide_index=True, width="stretch")
+            number_columns=["inertia", "silhouette", "calinski_harabasz"], percent_columns=["retention_pct"]),
+                     "Cluster quality measures under alternative weighting schemes")
     with st.expander("Complete Table 1 · Original Scale"):
         scope = st.radio("Variables", ["All Variables", "Clustering Inputs", "External Test Variables"],
                          horizontal=True, key="cluster_table_scope")
@@ -971,19 +1158,131 @@ def clustering_tab(base):
         # Keep original-scale summary strings, adding separators to count/statistic cells.
         for column in [c for c in table if c == "Overall" or c.startswith("Cluster ")]:
             table[column] = table[column].map(format_profile_cell)
-        st.dataframe(styled_table(table, variable_columns=["variable"], p_columns=["p_value", "bh_q_value"]),
-                     hide_index=True, width="stretch")
+        render_table(styled_table(table, variable_columns=["variable"], p_columns=["p_value", "bh_q_value"]),
+                     "Original-scale summaries by cluster for the selected variables")
 
 
-def overview_tab(payload):
+def preparation_flow(payload, lifestyle_n):
+    # The release, column count and recoding audit describe the checked-in project
+    # documentation and cleaning_code_log.csv. Cohort counts come from /overview.
+    with st.container(border=True, key="card_preparation"):
+        st.subheader("From NHANES Files to Analysis Cohorts")
+        st.markdown("**Source** · [CDC/NCHS NHANES public release](https://wwwn.cdc.gov/Nchs/Data/Nhanes/Public/2021/DataFiles/)"
+                    " · August 2021–August 2023")
+        # Keep each step and its rationale together when the card narrows.
+        st.html(f"""
+        <style>
+        .nhanes-flow {{ container-type: inline-size; }}
+        .nhanes-flow ol {{
+            display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 1.6rem; margin: 0; padding: 0; list-style: none;
+        }}
+        .nhanes-flow li {{
+            position: relative; margin: 0; padding: .9rem; border-radius: 8px;
+            border: 1px solid #D9E5E9; background: #F8FAFC; color: #334155;
+            font-size: .875rem; line-height: 1.5;
+        }}
+        .nhanes-flow strong {{ display: block; color: #115E59; margin-bottom: .4rem; }}
+        .nhanes-flow li + li::before {{
+            content: "→"; position: absolute; left: -1.65rem; top: 50%;
+            width: 1.6rem; transform: translateY(-50%); text-align: center;
+            font-size: 1.2rem; color: #0F766E;
+        }}
+        @container (max-width: 780px) {{
+            .nhanes-flow ol {{ grid-template-columns: 1fr; }}
+            .nhanes-flow li + li::before {{
+                content: "↓"; top: -.85rem; left: calc(50% - .8rem);
+            }}
+        }}
+        </style>
+        <div class="nhanes-flow">
+          <ol aria-label="Data preparation steps">
+            <li><strong>01 · Acquisition</strong>
+              Data.ipynb downloads any of the {len(payload["modules"])} SAS transport files (.xpt) missing locally.
+              Reusing local copies keeps the release consistent but requires checking for CDC revisions.</li>
+            <li><strong>02 · Standardization</strong>
+              The build decodes UTF-8 text and restores SAS zeros stored as tiny numbers.
+              Separate metadata links selected fields to their original names and units without repeating them in every row.</li>
+            <li><strong>03 · Integration</strong>
+              One-to-one left joins on participant ID (SEQN) keep everyone on the demographics roster.
+              The tidy table has {format_count(payload["total_n"])} rows and 55 columns. Unmatched fields stay blank.</li>
+            <li><strong>04 · Cleaning</strong>
+              Codebook rules marked 1,096 cells across 29 fields as missing.
+              For example, 77 becomes missing for marital status but remains valid for age.
+              The clean table loses the distinction between refusals and unknown answers.</li>
+          </ol>
+        </div>
+        """)
+        st.markdown("**Preprocessing by analysis** · Cleaning preserves every row and leaves missing values unfilled. "
+                    f"The adult analyses start with {format_count(payload['cohort_n'])} examined participants aged 20 or older.")
+        regression, clustering = st.columns(2, gap="medium")
+        regression.markdown(
+            "**Regression and sensitivity**  \n"
+            "The full-roster audit uses age, exam status and original routing codes to identify eligible gaps. "
+            "Five imputations fill those gaps in selected fields before adult filtering, leaving structural skips intact. "
+            "This retains more participants but relies on the missing-at-random assumption.")
+        clustering.markdown(
+            "**Lifestyle clustering**  \n"
+            f"The default fit uses {format_count(lifestyle_n)} adults with complete data on all ten lifestyle features. "
+            "Log transforms for skewed measures and standardization limit the influence of extreme values and units. "
+            "Requiring complete records can change who is represented.")
+
+
+def missingness_chart(payload):
+    st.subheader("Missingness by Type")
+    view = st.radio("Missingness View", ["By NHANES Module", "By Core Variable"],
+                    horizontal=True, key="completeness_view")
+    by_module = view == "By NHANES Module"
+    rows = payload["completeness_by_module" if by_module else "completeness_by_variable"]
+    # Filter before rounding. The two segment shares still use the full row denominator.
+    data = frame([row for row in rows if row["structural_skip_pct"] + row["true_missing_pct"] >= 1])
+    unit = "modules" if by_module else "variables"
+    note = (f"**Showing {len(data)} of {len(rows)} {unit}.** "
+            "(Rows with combined missingness below 1% are not shown.)")
+    if data.empty:
+        st.info(note)
+        return
+    missing_pct = data.structural_skip_pct + data.true_missing_pct
+    highest = data.loc[missing_pct.eq(missing_pct.max()), "label"]
+    subject = highest.iloc[0] if len(highest) == 1 else f"{len(highest)} {unit}"
+    takeaway(f"**{subject}** {'has' if len(highest) == 1 else 'share'} the highest combined missingness "
+             f"at **{missing_pct.max():.2f}%**.")
+    axis_max = 25
+    overflow = missing_pct[missing_pct > axis_max]
+    if not overflow.empty:
+        values = ", ".join(f"{data.at[i, 'label']} ({pct:.2f}%)" for i, pct in overflow.items())
+        st.warning(f"Bars above {axis_max}% extend beyond the axis limit. Full totals for these rows are {values}.")
+    labels = data.display_name if by_module else data.display_name.str.replace(" (", "<br>(", regex=False)
+    fig = go.Figure()
+    for key, label, color in [("structural_skip", "Structural Skip", BLUE_GRAY),
+                              ("true_missing", "True Missing", CORAL)]:
+        # Use each segment's original share in the tooltip, independent of its stack position.
+        custom = [[f"<b>{r['display_name']}</b>" if by_module else hover_name(r["code"]),
+                   format_count(r[key + "_n"]), format_count(r["total_n"]), r[key + "_pct"]]
+                  for r in data.to_dict("records")]
+        fig.add_bar(x=data[key + "_pct"].tolist(), y=labels, orientation="h", name=label,
+            marker_color=color, customdata=custom,
+            hovertemplate="%{customdata[0]}<br>" + label + ": %{customdata[3]:.2f}%"
+                          "<br>Cells: %{customdata[1]} / %{customdata[2]}<extra></extra>")
+    st.markdown(f'<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:{SLATE}">'
+                f'<span><span style="color:{BLUE_GRAY}">■</span> Structural Skip</span>'
+                f'<span><span style="color:{CORAL}">■</span> True Missing</span></div>', unsafe_allow_html=True)
+    fig.update_layout(barmode="stack", showlegend=False)
+    fig.update_yaxes(autorange="reversed", tickfont_size=10)
+    fig.update_xaxes(title="Share of all participant-feature cells (%)", range=[0, axis_max], dtick=5, ticksuffix="%")
+    render_chart(style_chart(fig, 540 if by_module else 620), "overview_completeness",
+                 "Structural skips and true missingness for rows with at least 1% combined missingness")
+    st.markdown(f"{note} Both segments use all participant-feature cells in each row as the denominator. "
+                "Routing zeros count as recorded values. True Missing includes unresolved inputs.")
+
+
+def overview_section(payload, *, show_details):
     if payload is None:
         return
     funnel = frame(payload["cohort_funnel"])
     life = next(row for row in payload["cohort_funnel"] if row["stage"] == "lifestyle")
-    metric_cards([("Adult Exam Cohort", format_count(payload["cohort_n"])),
-                  ("NHANES Modules", format_count(len(payload["modules"]))),
-                  ("Core Analytic Features", format_count(len(payload["variables"]))),
-                  ("Lifestyle Clustering Cohort", f"{life['n']:,} ({life['pct_of_baseline']:.1f}%)")])
+    preparation_flow(payload, life["n"])
+    cleaning_story()
     left, right = st.columns(2, gap="medium")
     with left, st.container(border=True, key="card_overview_funnel", height="stretch"):
         st.subheader("Cohort Attrition Funnel")
@@ -992,43 +1291,20 @@ def overview_tab(payload):
                   "Lifestyle complete cases", "All-feature complete cases"]
         custom = [[r["label"], r["exclusion_criteria"], f"{r['pct_of_baseline']:.1f}%"] for r in payload["cohort_funnel"]]
         fig = go.Figure(go.Bar(x=funnel.n, y=labels, orientation="h",
-            marker_color=[BLUE_GRAY, NAVY, TEAL, TEAL, CORAL], customdata=custom,
+            marker_color=["#E5E7EB", "#374151", "#68B2AA", "#0F766E", "#CBD5E1"], customdata=custom,
             text=[f"{r['n']:,}<br>{r['pct_of_baseline']:.1f}%" for r in payload["cohort_funnel"]],
             textposition="outside", textfont_size=11, cliponaxis=False,
             hovertemplate="<b>%{customdata[0]}</b><br>N: %{x:,}<br>Adult baseline: %{customdata[2]}"
                           "<br>%{customdata[1]}<extra></extra>"))
         fig.update_yaxes(autorange="reversed")
         fig.update_xaxes(title="Participants", range=[0, max(funnel.n) * 1.65], tickformat=",")
-        render_chart(style_chart(fig, 610), "overview_funnel")
+        render_chart(style_chart(fig, 610), "overview_funnel",
+                     "Participant counts for the adult cohort and each analysis branch")
         st.markdown(payload["funnel_note"])
     with right, st.container(border=True, key="card_overview_completeness", height="stretch"):
-        st.subheader("Data Completeness & Missingness Structure")
-        view = st.radio("Completeness View", ["By NHANES Module (9)", "By Core Variable (23)"],
-                        horizontal=True, key="completeness_view")
-        data = frame(payload["completeness_by_module"] if view.startswith("By NHANES") else payload["completeness_by_variable"])
-        weakest = data.loc[data.observed_pct.idxmin()]
-        takeaway(f"**{weakest['label']} has {weakest['observed_pct']:.1f}% observed values** in the adult analytic feature matrix.")
-        fig = go.Figure()
-        for key, label, color in [("observed", "Observed", TEAL), ("structural_skip", "Structural Skip", BLUE_GRAY),
-                                  ("true_missing", "True Missing", CORAL)]:
-            custom = [[hover_name(r["code"]) if view.endswith("(23)") else f"<b>{r['display_name']}</b>",
-                       format_count(r[key + "_n"]), format_count(r["total_n"])] for r in data.to_dict("records")]
-            fig.add_bar(x=data[key + "_pct"], y=data.display_name.str.replace(" (", "<br>(", regex=False) if view.endswith("(23)") else data.display_name, orientation="h", name=label,
-                marker_color=color, customdata=custom,
-                hovertemplate="%{customdata[0]}<br>" + label + ": %{x:.1f}%"
-                              "<br>Cells: %{customdata[1]} / %{customdata[2]}<extra></extra>")
-        st.markdown('<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px">'
-                    f'<span style="color:{TEAL}">■ Observed</span>'
-                    f'<span style="color:{BLUE_GRAY}">■ Structural Skip</span>'
-                    f'<span style="color:{CORAL}">■ True Missing</span></div>', unsafe_allow_html=True)
-        fig.update_layout(barmode="stack", showlegend=False)
-        fig.update_yaxes(autorange="reversed", tickfont_size=10)
-        fig.update_xaxes(title="Share of participant-feature cells (%)", range=[0, 100], ticksuffix="%")
-        render_chart(style_chart(fig, 820 if view.endswith("(23)") else 540), "overview_completeness")
-        st.markdown("Adult derived features: routing zeros are observed; True Missing includes unresolved inputs.")
+        missingness_chart(payload)
     variables = frame(payload["variables"])
-    left, right = st.columns(2, gap="medium")
-    with left, st.container(border=True, key="card_overview_sankey", height="stretch"):
+    with st.container(border=True, key="card_overview_sankey"):
         st.subheader("Variable Architecture · Sankey")
         takeaway("**Nine source modules feed three analytic domains** and their model roles.")
         modules = [r["code"] for r in payload["modules"]]
@@ -1046,28 +1322,8 @@ def overview_tab(payload):
                       hovertemplate="%{label}<br>%{customdata}<extra></extra>"),
             link=dict(source=sources, target=targets, value=values, color="rgba(13,148,136,0.22)",
                       hovertemplate="%{source.label} → %{target.label}<br>Features: %{value:,}<extra></extra>")))
-        render_chart(style_chart(fig, 510), "overview_sankey")
-    with right, st.container(border=True, key="card_overview_treemap", height="stretch"):
-        st.subheader("Variable Architecture · Treemap")
-        takeaway("**Ten lifestyle, eight demographic and five health features**; click a group to explore.")
-        ids, parents, labels, values, custom, colors = [], [], [], [], [], []
-        for domain in variables.domain.unique():
-            domain_rows = variables.loc[variables.domain.eq(domain)]
-            ids.append(domain); parents.append(""); labels.append(domain); values.append(len(domain_rows))
-            custom.append(["", "", ""]); colors.append(TEAL if domain == "Lifestyle" else NAVY if domain == "Demographics" else CORAL)
-            for module in domain_rows.module.unique():
-                group = domain_rows.loc[domain_rows.module.eq(module)]
-                group_id = domain + "/" + module
-                ids.append(group_id); parents.append(domain); labels.append(MODULE_LABELS[module]); values.append(len(group))
-                custom.append([module, "", ""]); colors.append(colors[ids.index(domain)])
-                for record in group.to_dict("records"):
-                    ids.append(record["code"]); parents.append(group_id); labels.append(record["display_name"]); values.append(1)
-                    custom.append([record["code"], record["analytic_role"], record["unit_or_coding"]]); colors.append(colors[ids.index(domain)])
-        fig = go.Figure(go.Treemap(ids=ids, parents=parents, labels=labels, values=values, branchvalues="total",
-            marker=dict(colors=colors, line=dict(color="white", width=2)), customdata=custom,
-            hovertemplate="<b>%{label}</b><br><span style='color:#64748B'>Variable: %{customdata[0]}</span>"
-                          "<br>%{customdata[1]}<br>%{customdata[2]}<extra></extra>"))
-        render_chart(style_chart(fig, 510), "overview_treemap")
+        render_chart(style_chart(fig, 510), "overview_sankey",
+                     "How nine NHANES modules contribute to three domains and their analytic roles")
     with st.container(border=True, key="card_overview_distributions"):
         st.subheader("Baseline Distributions & Clinical Cutoffs")
         logged = [d["label"] for d in payload["distributions"] if d["clustering_transform"] == "log1p"]
@@ -1095,9 +1351,12 @@ def overview_tab(payload):
             fig.update_xaxes(title=units[dist["code"]], row=row, col=col)
             fig.update_yaxes(title="Participants", tickformat=",", row=row, col=col)
         fig.update_annotations(font_size=12)
-        render_chart(style_chart(fig, 740), "overview_distributions")
+        render_chart(style_chart(fig, 740), "overview_distributions",
+                     "Six baseline distributions with medians and clinical cutoffs")
         st.markdown("**Solid slate:** median · **Dashed coral:** study reference cutoffs — sleep 7/9 h, activity 150 min/week, "
                     "work 35/45 h, PHQ-9 10 points, BMI 25/30 kg/m². BMI ≥ 30 defines the obesity outcome.")
+    if not show_details:
+        return
     with st.expander("Complete Variable Dictionary & Coding Rules"):
         st.markdown(payload["completeness_basis"])
         domain = st.selectbox("Domain", ["All Domains", *variables.domain.drop_duplicates()], key="dictionary_domain")
@@ -1106,48 +1365,76 @@ def overview_tab(payload):
             "display_name": "Variable", "module": "Module", "domain": "Domain", "analytic_role": "Analytic Role",
             "unit_or_coding": "Unit / Coding Rules"})
         table["Module"] = table.Module.map(lambda code: f"{MODULE_LABELS[code]} ({code})")
-        st.dataframe(table, hide_index=True, width="stretch")
+        render_table(table, "Variable definitions, source modules and coding rules")
 
 
-def main():
+def check_connection(base):
+    url = httpx.URL(base)
+    if url.scheme not in ("http", "https") or not url.host or not url.path.endswith("/api/v1"):
+        raise APIError("Enter an HTTP or HTTPS API URL ending in /api/v1.")
+    health = request_api(base, "/health")
+    cohort_n = health.get("cohort_n")
+    if health.get("status") != "ok" or type(cohort_n) is not int or cohort_n < 0:
+        raise APIError("Unexpected API health response. Check the API URL.")
+    return cohort_n
+
+
+def section_navigation(sections, cohort_n):
+    connected = cohort_n is not None
+    with st.container(key="section_nav", horizontal=True, vertical_alignment="center", gap=None):
+        with st.container(key="nav_links"):
+            if connected:
+                links = "".join(f'<a href="#{anchor}" target="_self">{label}</a>'
+                                for anchor, label, *_ in sections)
+                navigation = st.components.v2.component(
+                    "dashboard_navigation", html=f'<nav aria-label="Dashboard sections">{links}</nav>',
+                    js=SECTION_NAV_JS, isolate_styles=False)
+                navigation(key="section_links")
+            else:
+                links = "".join(f'<a aria-disabled="true">{label}</a>' for _, label, *_ in sections[1:])
+                st.html('<nav data-offline aria-label="Dashboard sections">'
+                        f'<a href="#overview" target="_self">Overview</a>{links}</nav>')
+
+        status = "Connected" if connected else "Disconnected"
+        with st.popover("API", key="api_status", type="tertiary",
+                        help=f"API {status.lower()} · Connection settings"):
+            badge(status, "ready" if connected else "offline")
+            st.metric("Cohort N", f"{cohort_n:,}" if connected else "-")
+            st.text_input("API URL", value=API_BASE, key="api_url")
+            st.button("Refresh Data", key="refresh", width="stretch", on_click=cached_get.clear)
+
+
+def main(*, show_details=False):
     st.set_page_config(page_title="NHANES | Lifestyle & Health", page_icon="📊", layout="wide")
     st.markdown(CSS, unsafe_allow_html=True)
-    st.title("NHANES | Lifestyle & Health")
-    with st.sidebar, st.container(border=True, key="card_connection"):
-        st.subheader("API Connection")
-        connection = st.empty()
-        cohort = st.empty()
-        base = st.text_input("API URL", value=API_BASE, key="api_url").strip().rstrip("/")
-        if st.button("Refresh Data", key="refresh", width="stretch"):
-            cached_get.clear()
-        try:
-            url = httpx.URL(base)
-            if url.scheme not in ("http", "https") or not url.host or not url.path.endswith("/api/v1"):
-                raise APIError("Enter an HTTP or HTTPS API URL ending in /api/v1.")
-            health = request_api(base, "/health")
-        except (APIError, httpx.InvalidURL) as exc:
-            with connection:
-                badge("Disconnected", "offline")
-            cohort.metric("Cohort N", "-")
-            st.error(str(exc))
-            st.stop()
-        with connection:
-            badge("Connected")
-        cohort.metric("Cohort N", f"{health['cohort_n']:,}")
+    dashboard_opening()
+    # Streamlit commits the URL before rerunning, so the indicator and all
+    # requests on this run refer to the same endpoint.
+    base = st.session_state.get("api_url", API_BASE).strip().rstrip("/")
+    try:
+        cohort_n = check_connection(base)
+    except (APIError, httpx.InvalidURL) as exc:
+        cohort_n = None
+        error = str(exc)
+    sections = [
+        ("overview", "Overview", "Overview & Variables", overview_section),
+        ("analysis-1", "Analysis 1", "01 · MI & Sensitivity (Analysis 1)", sensitivity_section),
+        ("analysis-2", "Analysis 2", "02 · Multivariable Regression (Analysis 2)", regression_section),
+        ("analysis-3", "Analysis 3", "03 · Lifestyle Clustering (Analysis 3)", clustering_section),
+    ]
+    section_navigation(sections, cohort_n)
+    if cohort_n is None:
+        with st.container(key="connection_error"):
+            st.header("Overview & Variables", anchor="overview")
+            st.error(error)
+        st.stop()
     overview_data = load_data(base, "/overview")
     if overview_data:
         VARIABLE_LABELS.update(overview_data["variable_labels"])
-    tabs = st.tabs(TABS)
-    with tabs[0]:
-        overview_tab(overview_data)
-    with tabs[1]:
-        sensitivity_tab(base)
-        with st.expander("Missingness Mechanism & Imputation Diagnostics"):
-            missingness_diagnostics(base)
-    with tabs[2]:
-        regression_tab(base)
-    with tabs[3]:
-        clustering_tab(base)
+    for anchor, _, title, render in sections:
+        with st.container(key=f"section_{anchor}"):
+            st.header(title, anchor=anchor)
+            render(overview_data if anchor == "overview" else base, show_details=show_details)
 
 
 if __name__ == "__main__":
