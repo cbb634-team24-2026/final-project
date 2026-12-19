@@ -12,8 +12,9 @@ from streamlit.testing.v1 import AppTest
 
 APP = Path(__file__).resolve().parents[1] / "dashboard" / "app.py"
 BASE = os.getenv("NHANES_API_BASE", "http://127.0.0.1:8000/api/v1").rstrip("/")
+ANCHORS = ["overview", "analysis-1", "analysis-2", "analysis-3"]
 DIAGNOSTICS = "Missingness Mechanism & Imputation Diagnostics"
-TABS = ["Overview & Variables", "01 · MI & Sensitivity (Analysis 1)",
+TITLES = ["Overview & Variables", "01 · MI & Sensitivity (Analysis 1)",
         "02 · Multivariable Regression (Analysis 2)",
         "03 · Lifestyle Clustering (Analysis 3)"]
 CJK = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U000323af]")
@@ -89,7 +90,7 @@ def test_documented_analysis_order_and_integrated_clustering():
         "6.3 Analysis 3: K-Means Lifestyle Clustering & Risk Profiling",
     ]
     dashboard_doc = APP.with_name("README.md").read_text()
-    for label in TABS:
+    for label in TITLES:
         assert label in readme and label in dashboard_doc
     planned = readme.split("## 6.3 ", 1)[1].split("## 7.", 1)[0]
     assert "Status: Implemented" in planned
@@ -103,9 +104,30 @@ def test_documented_analysis_order_and_integrated_clustering():
     assert "streamlit run dashboard/app.py" in readme
 
 
+def details_app():
+    """Exercise the retained detail panels separately from the default dashboard."""
+    return AppTest.from_string("from dashboard.app import main\nmain(show_details=True)", default_timeout=90).run()
+
+
+def assert_navigation(at):
+    assert not at.tabs
+    assert not at.sidebar.children
+    assert [h.value for h in at.header] == TITLES
+    assert [h.proto.anchor for h in at.header] == ANCHORS
+    nav, = at.container(key="section_nav").get("bidi_component")
+    assert at.container(key="section_nav").text_input(key="api_url").label == "API URL"
+    assert at.container(key="section_nav").button(key="refresh").label == "Refresh Data"
+    assert any("Connected" in item.value for item in at.container(key="section_nav").markdown)
+    assert nav.proto.component_name == "dashboard_navigation"
+    assert not nav.proto.isolate_styles
+    assert re.findall(r'<a href="#([^"]+)" target="_self">([^<]+)</a>', nav.proto.html_content) == [
+        ("overview", "Overview"), ("analysis-1", "Analysis 1"),
+        ("analysis-2", "Analysis 2"), ("analysis-3", "Analysis 3")]
+
+
 def select_mnar_point(at, x):
     # AppTest has no Plotly click helper. Send the widget state used by the browser.
-    chart = at.tabs[1].get("plotly_chart")[1]
+    chart = at.container(key="section_analysis-1").get("plotly_chart")[1]
     states = at._tree.get_widget_states()
     states.widgets.add(id=chart.proto.id, string_value=json.dumps({
         "selection": {"points": [{"x": x}], "point_indices": [], "box": [], "lasso": []}
@@ -115,7 +137,7 @@ def select_mnar_point(at, x):
 
 def assert_mnar_shift(at, delta):
     assert at.session_state["mnar_delta"] == delta
-    mi = at.tabs[1]
+    mi = at.container(key="section_analysis-1")
     layout = json.loads(mi.get("plotly_chart")[1].proto.spec)["layout"]
     line, = [shape for shape in layout["shapes"] if shape["x0"] == shape["x1"]]
     assert line["x0"] == delta and line["line"]["dash"] == "dash"
@@ -126,7 +148,7 @@ def assert_mnar_shift(at, delta):
     assert len(table) == 7 and set(table.Shift) == {delta}
 
 
-def test_live_tabs_and_analysis_controls(monkeypatch):
+def test_continuous_page_and_analysis_controls(monkeypatch):
     calls = []
     request = httpx.request
     def tracked(method, url, **kwargs):
@@ -136,11 +158,16 @@ def test_live_tabs_and_analysis_controls(monkeypatch):
     at = AppTest.from_file(str(APP), default_timeout=90).run()
     assert_healthy(at)
     assert calls[0][1] == BASE + "/health"
-    assert [tab.label for tab in at.tabs] == TABS
-    assert [len(tab.get("plotly_chart")) for tab in at.tabs] == [5, 2, 2, 4]
-    mi, regression, clusters = at.tabs[1:]
+    assert_navigation(at)
+    sections = [at.container(key=f"section_{anchor}") for anchor in ANCHORS]
+    assert [len(section.get("plotly_chart")) for section in sections] == [4, 2, 2, 3]
+    overview, mi, regression, clusters = sections
+    assert not at.expander
+    assert [len(section.dataframe) for section in sections] == [0, 1, 0, 1]
+    assert not overview.selectbox and not clusters.radio
+    assert [box.key for box in regression.checkbox] == ["diet"]
     assert [h.value for h in mi.subheader] == [
-        "Sensitivity Comparison", "MNAR Tipping Points", "Mechanism Tests", "Imputation Diagnostics"]
+        "Sensitivity Comparison", "MNAR Tipping Points"]
     assert [w.key for w in mi.selectbox] == ["setting"]
     assert not mi.toggle
     assert not mi.metric and not mi.slider and not mi.multiselect
@@ -149,6 +176,17 @@ def test_live_tabs_and_analysis_controls(monkeypatch):
     assert mi.checkbox[0].label == "Select all"
     assert {"Sleep | <7 h", "Sleep | >9 h"} <= {box.label for box in mi.checkbox}
     assert mi.selectbox(key="setting").value == "all"
+    controls = at.container(key="card_reg_controls")
+    assert [w.key for w in controls if w.type in ("selectbox", "checkbox", "slider")] == [
+        "outcome", "reg_gender", "diet", "threshold", "ages"]
+    cutoff, ages = controls.slider
+    assert (cutoff.value, ages.value) == (10, (20, 80))
+    assert "Patient Health Questionnaire" in cutoff.proto.help
+    assert "past two weeks" in cutoff.proto.help and "0 to 27" in cutoff.proto.help
+    summary = at.container(key="reg_metrics")
+    assert [card.metric[0].label for card in summary.children.values()] == [
+        "Analytic N", "Mean Events", "Imputations (m=5)"]
+    assert metrics(summary)["Mean Events"] == "819.4"
     assert regression.selectbox(key="outcome").options == ["Depression PHQ-9", "Poor General Health", "Anxiety", "Obesity (BMI ≥ 30)"]
     assert clusters.subheader[0].value == "Lifestyle Phenotype Clustering"
     assert not clusters.get("form") and not clusters.button and not clusters.number_input
@@ -156,15 +194,12 @@ def test_live_tabs_and_analysis_controls(monkeypatch):
     assert clusters.slider(key="cluster_k").value == 3
     assert not {"Predicted Risk", "Healthy Baseline", "Relative Risk"}.intersection(metrics(clusters))
     assert any("Precomputed Clustering" in item.value for item in clusters.markdown)
-    assert [expander.label for expander in at.expander] == [
-        "Complete Variable Dictionary & Coding Rules", DIAGNOSTICS, "Full Coefficient Table",
-        "k = 2..8 Evaluation & Weight Sensitivity", "Complete Table 1 · Original Scale"]
     assert not at.get("json")
     assert metrics(at)["Cohort N"] == "6,064"
     assert metrics(at)["Analytic N"] == "6,064"
     assert metrics(at)["Imputations (m=5)"] == "5"
     assert any("Precomputed (Model 1A)" in item.value for item in at.markdown)
-    forest = json.loads(at.tabs[2].get("plotly_chart")[0].proto.spec)
+    forest = json.loads(at.container(key="section_analysis-2").get("plotly_chart")[0].proto.spec)
     assert forest["layout"]["xaxis"]["type"] == "log"
     assert forest["layout"]["paper_bgcolor"] == "rgba(0,0,0,0)"
     assert any(shape.get("x0") == 1 for shape in forest["layout"]["shapes"])
@@ -202,17 +237,17 @@ def test_live_tabs_and_analysis_controls(monkeypatch):
     assert_mnar_shift(at, 2)
     assert {method for method, _, _ in calls} == {"GET"}
     assert {url.removeprefix(BASE) for _, url, _ in calls} == {
-        "/health", "/overview", "/missingness", "/analysis1/regression", "/sensitivity/3a", "/clustering/profiles"}
+        "/health", "/overview", "/analysis1/regression", "/sensitivity/3a", "/clustering/profiles"}
     assert [kwargs["params"] for _, url, kwargs in calls if url.endswith("/sensitivity/3a")][-1] == {
         "setting": "Complete_Case", "mnar_delta": 2}
 
 
 def regression_text(at):
-    return "\n".join(item.value for item in at.tabs[2].markdown)
+    return "\n".join(item.value for item in at.container(key="section_analysis-2").markdown)
 
 
 def regression_charts(at):
-    return [json.loads(c.proto.spec) for c in at.tabs[2].get("plotly_chart")]
+    return [json.loads(c.proto.spec) for c in at.container(key="section_analysis-2").get("plotly_chart")]
 
 
 def test_regression_specification_views_and_coefficients(monkeypatch, payloads):
@@ -227,7 +262,7 @@ def test_regression_specification_views_and_coefficients(monkeypatch, payloads):
     monkeypatch.setattr(httpx, "request", track)
     at = AppTest.from_file(str(APP), default_timeout=90).run()
     assert_healthy(at)
-    reg = at.tabs[2]
+    reg = at.container(key="section_analysis-2")
     assert [h.value for h in reg.subheader] == [
         "Model Specification & Analytical Framework", "Lifestyle Associations",
         "Cross-Outcome Comparison (All 4 Health Outcomes)"]
@@ -242,18 +277,6 @@ def test_regression_specification_views_and_coefficients(monkeypatch, payloads):
     assert len(queries) == 4
     assert len(regression_charts(at)[0]["layout"]["yaxis"]["categoryarray"]) == 7
     source = payloads["/analysis1/regression"]["results"]
-    table = reg.expander[0].dataframe[0]
-    assert table.value.columns[:4].tolist() == ["Variable", "OR (95% CI)", "p-value", "FMI (%)"]
-    assert len(table.value) == len(source)
-    row = table.value.loc[table.value.Variable.eq("Sleep | <7 h (sleep_cat[<7h])")].iloc[0]
-    estimate = next(r for r in source if r["term"] == "sleep_cat[<7h]")
-    assert row["FMI (%)"] == pytest.approx(100 * estimate["FMI"])
-    assert row["OR (95% CI)"] == f"{estimate['OR']:.2f} ({estimate['CI_low']:.2f}–{estimate['CI_high']:.2f})"
-    assert (table.value["OR (95% CI)"] == "Reference").sum() == 6
-    styler = getattr(table.proto, "arrow_data", table.proto).styler
-    assert "#e7f3ef" in styler.styles.lower()
-    assert f"{estimate['p_value']:.1e}".encode() in styler.display_values
-    assert f"{estimate['FMI'] * 100:.1f}%".encode() in styler.display_values
     at.radio(key="reg_view").set_value("Adjusted Covariates").run()
     assert_healthy(at)
     assert len(queries) == 4  # Changing the view reuses the cached models.
@@ -277,17 +300,17 @@ def test_regression_specification_views_and_coefficients(monkeypatch, payloads):
     assert len(labels) == 15 and not any("Gender" in label for label in labels)
     assert any("Total sugars" in label for label in labels)
     assert any("Dietary fiber" in label for label in labels)
-    assert not at.tabs[2].dataframe[0].value.Variable.str.contains("RIAGENDR").any()
+    assert not any("RIAGENDR" in str(trace["customdata"]) for trace in regression_charts(at)[0]["data"])
 
 
 def test_obesity_and_bmi_sensitivity_views():
-    at = AppTest.from_file(str(APP), default_timeout=90).run()
+    at = details_app()
     at.selectbox(key="outcome").set_value("general_health").run()
     assert_healthy(at)
     assert "BMI: Normal" not in regression_text(at)
     at.checkbox(key="reg_bmi_check").check().run()
     assert_healthy(at)
-    table = at.tabs[2].dataframe[1].value
+    table = at.container(key="section_analysis-2").dataframe[1].value
     assert len(table) == 7 and not table.Exposure.str.contains("bmi_cat").any()
     assert table["Primary OR (95% CI)"].ne(table["BMI-adjusted OR (95% CI)"]).any()
     at.selectbox(key="outcome").set_value("obesity").run()
@@ -295,15 +318,15 @@ def test_obesity_and_bmi_sensitivity_views():
     assert "BMI ≥ 30 kg/m²" in regression_text(at)
     assert at.slider(key="threshold").disabled
     assert metrics(at)["Mean Events"] == "2,508.2"
-    assert not any(box.key == "reg_bmi_check" for box in at.tabs[2].checkbox)
-    assert not at.tabs[2].dataframe[0].value.Variable.str.contains("bmi_cat").any()
+    assert not any(box.key == "reg_bmi_check" for box in at.container(key="section_analysis-2").checkbox)
+    assert not at.container(key="section_analysis-2").dataframe[0].value.Variable.str.contains("bmi_cat").any()
     at.checkbox(key="diet").check().run()
     assert_healthy(at)
     assert metrics(at)["Analytic N"] == "4,793"
     assert "Total sugars" in regression_text(at)
     at.selectbox(key="setting").set_value("BMI_adjusted").run()
     assert_healthy(at)
-    forest = json.loads(at.tabs[1].get("plotly_chart")[0].proto.spec)
+    forest = json.loads(at.container(key="section_analysis-1").get("plotly_chart")[0].proto.spec)
     assert len(forest["layout"]["yaxis"]["categoryarray"]) == 7
     assert [a["text"] for a in forest["layout"]["annotations"]] == ["BMI-adjusted"]
 
@@ -342,8 +365,8 @@ def test_unavailable_comparison_preserves_selected_model(monkeypatch, payloads):
     monkeypatch.setattr(httpx, "request", respond)
     at = AppTest.from_file(str(APP), default_timeout=90).run()
     assert_healthy(at)
-    assert any("Insufficient anxiety events" in warning.value for warning in at.tabs[2].warning)
-    assert len(regression_charts(at)) == 1 and len(at.tabs[2].dataframe) == 1
+    assert any("Insufficient anxiety events" in warning.value for warning in at.container(key="section_analysis-2").warning)
+    assert len(regression_charts(at)) == 1 and not at.container(key="section_analysis-2").dataframe
     assert "across all four outcomes" not in regression_text(at)
 
 
@@ -355,7 +378,10 @@ def test_disconnected_backend_is_friendly(monkeypatch):
     assert not at.exception
     assert any("Unable to connect to the API" in error.value for error in at.error)
     assert any("Disconnected" in item.value for item in at.markdown)
-    assert not at.tabs
+    assert [h.proto.anchor for h in at.header] == ["overview"]
+    assert any("data-offline" in item.value for item in at.container(key="section_nav").html)
+    assert metrics(at)["Cohort N"] == "-"
+    assert not at.get("plotly_chart")
 
 
 @pytest.mark.parametrize("route,status,detail", [
@@ -373,7 +399,7 @@ def test_endpoint_errors_render_detail(monkeypatch, payloads, route, status, det
         return httpx.Response(status if suffix == route else 200,
                               json={"detail": detail} if suffix == route else payloads[suffix])
     monkeypatch.setattr(httpx, "request", respond)
-    at = AppTest.from_file(str(APP), default_timeout=90).run()
+    at = details_app() if route == "/missingness" else AppTest.from_file(str(APP), default_timeout=90).run()
     assert not at.exception
     assert any(f"HTTP {status}" in error.value for error in at.error)
     expected = "query.mnar_delta: Invalid shift" if isinstance(detail, list) else detail
@@ -402,7 +428,7 @@ def test_api_url_and_refresh(monkeypatch, payloads):
     at.run()
     assert calls[initial_count:] == [BASE + "/health"]
     at.button(key="refresh").click().run()
-    assert calls.count(BASE + "/missingness") == 2
+    assert calls.count(BASE + "/overview") == 2
     before_change = len(calls)
     at.text_input(key="api_url").set_value(alternative).run()
     assert_healthy(at)
@@ -413,12 +439,29 @@ def test_api_url_and_refresh(monkeypatch, payloads):
     assert not at.exception
     assert any("ending in /api/v1" in error.value for error in at.error)
     assert len(calls) == before_invalid
+    assert any("Disconnected" in item.value for item in at.container(key="section_nav").markdown)
+    at.text_input(key="api_url").set_value(BASE + "/").run()
+    assert_healthy(at)
+    assert_navigation(at)
+    assert metrics(at)["Cohort N"] == f"{payloads['/health']['cohort_n']:,}"
 
 
-def test_sensitivity_charts_and_collapsed_diagnostics(payloads):
+@pytest.mark.parametrize("body", [{"status": "error", "cohort_n": 6064}, {"status": "ok"}])
+def test_unhealthy_response_keeps_connection_settings(monkeypatch, body):
+    monkeypatch.setattr(httpx, "request", lambda *a, **k: httpx.Response(200, json=body))
+    at = AppTest.from_file(str(APP), default_timeout=90).run()
+    assert not at.exception
+    nav = at.container(key="section_nav")
+    assert any("Disconnected" in item.value for item in nav.markdown)
+    assert nav.text_input(key="api_url").value == BASE
+    assert nav.button(key="refresh").label == "Refresh Data"
+    assert metrics(at)["Cohort N"] == "-"
+
+
+def test_sensitivity_charts():
     at = AppTest.from_file(str(APP), default_timeout=90).run()
     assert_healthy(at)
-    mi = at.tabs[1]
+    mi = at.container(key="section_analysis-1")
     forest, curve = [json.loads(chart.proto.spec) for chart in mi.get("plotly_chart")]
     assert {a["text"] for a in forest["layout"]["annotations"]} == {
         "MAR (MI)", "BMI-adjusted", "Complete Case", "Weighted (HC0)", "Exclude Pregnant"}
@@ -432,18 +475,6 @@ def test_sensitivity_charts_and_collapsed_diagnostics(payloads):
     assert list(chart.proto.selection_mode) == [chart.proto.POINTS]
     assert any("Click a point" in item.value for item in mi.markdown)
     assert_mnar_shift(at, 0)
-    panel, = mi.expander
-    assert panel.label == DIAGNOSTICS and not panel.proto.expanded
-    assert [h.value for h in panel.subheader] == ["Mechanism Tests", "Imputation Diagnostics"]
-    tests, diagnostics = [table.value for table in panel.dataframe]
-    source = payloads["/missingness"]
-    assert len(tests) == len(source["mechanism_tests"]) > 0
-    assert len(diagnostics) == len(source["imputation_diagnostics"]) > 0
-    assert {"LR p-value", "BH q-value"} <= set(tests.columns)
-    assert {"Imputed N", "Observed Mean", "Imputed Mean"} <= set(diagnostics.columns)
-    assert "Income-to-poverty ratio (INDFMPIR)" in tests.Variable.tolist()
-    expected = {row["variable"]: row["imputed_n"] for row in source["imputation_diagnostics"]}
-    assert dict(zip(diagnostics.Variable.str.extract(r"\(([^()]+)\)$", expand=False), diagnostics["Imputed N"])) == expected
 
 
 def test_mnar_pin_release_then_point_click():
@@ -454,7 +485,7 @@ def test_mnar_pin_release_then_point_click():
     at = AppTest.from_file(str(APP), default_timeout=90).run()
     assert_healthy(at)
     for delta in (3, -2, 0):
-        pin, = at.tabs[1].get("bidi_component")
+        pin, = at.container(key="section_analysis-1").get("bidi_component")
         states = at._tree.get_widget_states()
         states.widgets.add(id=_make_trigger_id(pin.proto.id, "events"),
                            json_trigger_value=json.dumps([{"event": "shift", "value": delta}]))
@@ -472,29 +503,80 @@ def test_mnar_exposure_selection_and_shift_persistence():
     select_mnar_point(at, -2.8)
     assert_healthy(at)
     assert_mnar_shift(at, -3)
-    sleep = next(box for box in at.tabs[1].checkbox if box.label == "Sleep | >9 h")
+    sleep = next(box for box in at.container(key="section_analysis-1").checkbox if box.label == "Sleep | >9 h")
     sleep.uncheck().run()
     assert_healthy(at)
-    mi = at.tabs[1]
+    mi = at.container(key="section_analysis-1")
     assert not mi.checkbox[0].value and sum(box.value for box in mi.checkbox[1:]) == 6
     traces = json.loads(mi.get("plotly_chart")[1].proto.spec)["data"]
     assert len(traces) == 6 and sleep.label not in {trace["name"] for trace in traces}
     assert_mnar_shift(at, -3)
     at.checkbox(key=sleep.key).check().run()
-    assert all(box.value for box in at.tabs[1].checkbox)
+    assert all(box.value for box in at.container(key="section_analysis-1").checkbox)
     at.checkbox(key="mnar_select_all").uncheck().run()
     assert_healthy(at)
-    assert not any(box.value for box in at.tabs[1].checkbox)
-    assert len(at.tabs[1].get("plotly_chart")) == 1
-    assert any("Select an exposure term" in info.value for info in at.tabs[1].info)
+    assert not any(box.value for box in at.container(key="section_analysis-1").checkbox)
+    assert len(at.container(key="section_analysis-1").get("plotly_chart")) == 1
+    assert any("Select an exposure term" in info.value for info in at.container(key="section_analysis-1").info)
     at.checkbox(key="mnar_select_all").check().run()
     assert_healthy(at)
-    assert all(box.value for box in at.tabs[1].checkbox)
+    assert all(box.value for box in at.container(key="section_analysis-1").checkbox)
     assert_mnar_shift(at, -3)
     for x, delta in [(4, 4), (-4, -4), (0, 0)]:
         select_mnar_point(at, x)
         assert_healthy(at)
         assert_mnar_shift(at, delta)
+
+
+def test_optional_detail_panels(payloads):
+    at = details_app()
+    assert_healthy(at)
+    assert [expander.label for expander in at.expander] == [
+        "Complete Variable Dictionary & Coding Rules", DIAGNOSTICS, "Full Coefficient Table",
+        "k = 2..8 Evaluation & Weight Sensitivity", "Complete Table 1 · Original Scale"]
+    reg = at.container(key="section_analysis-2")
+    source = payloads["/analysis1/regression"]["results"]
+    table = reg.expander[0].dataframe[0]
+    assert table.value.columns[:4].tolist() == ["Variable", "OR (95% CI)", "p-value", "FMI (%)"]
+    assert len(table.value) == len(source)
+    row = table.value.loc[table.value.Variable.eq("Sleep | <7 h (sleep_cat[<7h])")].iloc[0]
+    estimate = next(r for r in source if r["term"] == "sleep_cat[<7h]")
+    assert row["FMI (%)"] == pytest.approx(100 * estimate["FMI"])
+    assert row["OR (95% CI)"] == f"{estimate['OR']:.2f} ({estimate['CI_low']:.2f}–{estimate['CI_high']:.2f})"
+    assert (table.value["OR (95% CI)"] == "Reference").sum() == 6
+    styler = getattr(table.proto, "arrow_data", table.proto).styler
+    assert "#e7f3ef" in styler.styles.lower()
+    assert f"{estimate['p_value']:.1e}".encode() in styler.display_values
+    assert f"{estimate['FMI'] * 100:.1f}%".encode() in styler.display_values
+
+    mi = at.container(key="section_analysis-1")
+    panel, = mi.expander
+    assert panel.label == DIAGNOSTICS and not panel.proto.expanded
+    assert [h.value for h in panel.subheader] == ["Mechanism Tests", "Imputation Diagnostics"]
+    tests, diagnostics = [table.value for table in panel.dataframe]
+    source = payloads["/missingness"]
+    assert len(tests) == len(source["mechanism_tests"]) > 0
+    assert len(diagnostics) == len(source["imputation_diagnostics"]) > 0
+    assert {"LR p-value", "BH q-value"} <= set(tests.columns)
+    assert {"Imputed N", "Observed Mean", "Imputed Mean"} <= set(diagnostics.columns)
+    assert "Income-to-poverty ratio (INDFMPIR)" in tests.Variable.tolist()
+    expected = {row["variable"]: row["imputed_n"] for row in source["imputation_diagnostics"]}
+    assert dict(zip(diagnostics.Variable.str.extract(r"\(([^()]+)\)$", expand=False), diagnostics["Imputed N"])) == expected
+
+    at.selectbox(key="dictionary_domain").set_value("Demographics").run()
+    assert_healthy(at)
+    dictionary = next(t.value for t in at.dataframe if "Unit / Coding Rules" in t.value)
+    assert len(dictionary) == 8 and set(dictionary.Domain) == {"Demographics"}
+    assert "Income-to-poverty ratio (INDFMPIR)" in dictionary.Variable.tolist()
+    at.selectbox(key="cluster_mode").set_value("all").run()
+    at.radio(key="cluster_table_scope").set_value("External Test Variables").run()
+    assert_healthy(at)
+    table = next(table.value for table in at.dataframe if "role" in table.value)
+    assert table.empty
+    at.radio(key="cluster_table_scope").set_value("Clustering Inputs").run()
+    table = next(table.value for table in at.dataframe if "role" in table.value)
+    assert set(table.role) == {"clustering input"} and table.p_value.isna().all()
+    assert_healthy(at)
 
 
 def test_empty_diagnostics_leave_sensitivity_available(monkeypatch, payloads):
@@ -505,9 +587,9 @@ def test_empty_diagnostics_leave_sensitivity_available(monkeypatch, payloads):
         return httpx.Response(200, json=data)
 
     monkeypatch.setattr(httpx, "request", respond)
-    at = AppTest.from_file(str(APP), default_timeout=90).run()
+    at = details_app()
     assert_healthy(at)
-    mi = at.tabs[1]
+    mi = at.container(key="section_analysis-1")
     assert len(mi.get("plotly_chart")) == 2
     assert [item.value for item in mi.expander[0].info] == [
         "No mechanism tests available.", "No imputation diagnostics available."]
@@ -524,13 +606,13 @@ def test_clustering_interactions_and_external_tests(monkeypatch):
     assert_healthy(at)
     assert metrics(at)["Clustering N / Retained"] == "4,667 / 77.0%"
     assert metrics(at)["Smallest Cluster"] == "20.9%"
-    headings = [h.value for h in at.tabs[3].subheader]
+    headings = [h.value for h in at.container(key="section_analysis-3").subheader]
     assert [title for title in headings if title.startswith("Cluster ")] == [
         "Cluster 1 · 20.9%", "Cluster 2 · 43.7%", "Cluster 3 · 35.4%"]
     assert not any(title.startswith("Exploratory Cluster") for title in headings)
-    assert "**Low activity · sedentary · high sugar / low fiber**" in [m.value for m in at.tabs[3].markdown]
+    assert "**Low activity · sedentary · high sugar / low fiber**" in [m.value for m in at.container(key="section_analysis-3").markdown]
     assert "PCA Projection" in headings and "Health & Demographic Differences" in headings
-    charts = [json.loads(chart.proto.spec) for chart in at.tabs[3].get("plotly_chart")]
+    charts = [json.loads(chart.proto.spec) for chart in at.container(key="section_analysis-3").get("plotly_chart")]
     heat = charts[0]["data"][0]
     assert heat["type"] == "heatmap" and heat["zmid"] == 0
     assert "Mean ± SD" in heat["hovertemplate"] and "Median (Q1–Q3)" in heat["hovertemplate"]
@@ -544,22 +626,14 @@ def test_clustering_interactions_and_external_tests(monkeypatch):
     cluster_calls = [call for call in calls if call[1].endswith("/clustering/profiles")]
     assert cluster_calls[-1][2]["params"] == dict(mode="all", k=4, weighting="equal_group")
     assert len(cluster_calls) == 2
-    content = [item.value for item in at.tabs[3] if item.type in ("warning", "subheader")]
+    content = [item.value for item in at.container(key="section_analysis-3") if item.type in ("warning", "subheader")]
     titles = [title for title in content if title.startswith("Exploratory Cluster")]
     assert len(titles) == 4
     warning = next(item for item in content if "independent validation" in item)
     assert content.index(warning) < content.index(titles[0])
     assert any("Live Clustering" in item.value for item in at.markdown)
-    at.radio(key="cluster_table_scope").set_value("External Test Variables").run()
-    assert_healthy(at)
-    table = next(table.value for table in at.dataframe if "role" in table.value)
-    assert table.empty
-    at.radio(key="cluster_table_scope").set_value("Clustering Inputs").run()
-    table = next(table.value for table in at.dataframe if "role" in table.value)
-    assert set(table.role) == {"clustering input"} and table.p_value.isna().all()
-    assert_healthy(at)
     assert all(method == "GET" for method, _, _ in calls)
-    assert [tab.label for tab in at.tabs] == TABS
+    assert_navigation(at)
 
 
 def test_exploratory_cluster_cards(monkeypatch):
@@ -587,11 +661,11 @@ def test_exploratory_cluster_cards(monkeypatch):
         assert_healthy(at)
         assert len(responses) == before + 1
         payload = responses[-1]
-        tab = at.tabs[3]
-        rows = [row for row in tab.children.values() if row.type == "flex_container"
+        section = at.container(key="section_analysis-3")
+        rows = [row for row in section.children.values() if row.type == "flex_container"
                 and any(h.value.startswith("Exploratory Cluster") for h in row.subheader)]
         assert [len(row.get("column")) for row in rows] == widths
-        cards = [card for card in tab.get("flex_container") if (card.key or "").startswith("card_exploratory_")]
+        cards = [card for card in section.get("flex_container") if (card.key or "").startswith("card_exploratory_")]
         assert len(cards) == k
         for card, cluster in zip(cards, payload["clusters"], strict=True):
             cid = cluster["cluster_id"]
@@ -609,36 +683,82 @@ def test_exploratory_cluster_cards(monkeypatch):
 
     at.selectbox(key="cluster_mode").set_value("lifestyle").run()
     assert_healthy(at)
-    assert not any(h.value.startswith("Exploratory Cluster") for h in at.tabs[3].subheader)
-    assert len([h for h in at.tabs[3].subheader if h.value.startswith("Cluster ")]) == 3
+    assert not any(h.value.startswith("Exploratory Cluster") for h in at.container(key="section_analysis-3").subheader)
+    assert len([h for h in at.container(key="section_analysis-3").subheader if h.value.startswith("Cluster ")]) == 3
     assert len(responses) == 5
 
 
-def test_overview_charts_controls_and_global_presentation():
+def assert_missingness_view(at, rows, unit, count):
+    card = at.container(key="card_overview_completeness")
+    chart, = card.get("plotly_chart")
+    spec = json.loads(chart.proto.spec)
+    expected = [row for row in rows if 100 * (row["structural_skip_n"] + row["true_missing_n"]) >= row["total_n"]]
+    assert len(expected) == count
+    assert spec["layout"]["barmode"] == "stack" and not spec["layout"].get("barnorm")
+    assert spec["layout"]["xaxis"]["range"] == [0, 25]
+    assert [t["name"] for t in spec["data"]] == ["Structural Skip", "True Missing"]
+    for trace, key in zip(spec["data"], ["structural_skip", "true_missing"], strict=True):
+        assert [label.replace("<br>", " ") for label in trace["y"]] == [row["display_name"] for row in expected]
+        assert trace["x"] == pytest.approx([row[key + "_pct"] for row in expected])
+        for hover, row in zip(trace["customdata"], expected, strict=True):
+            assert hover[1:3] == [f"{row[key + '_n']:,}", f"{row['total_n']:,}"]
+            assert hover[3] == pytest.approx(row[key + "_pct"])
+    note = card.markdown[-1].value
+    assert f"Showing {count} of {len(rows)} {unit}" in note
+    assert "(Rows with combined missingness below 1% are not shown.)" in note
+    assert not card.warning
+
+
+def test_missingness_threshold_uses_unrounded_sum_and_handles_empty_view(monkeypatch, payloads):
+    rows = [
+        dict(row, total_n=100000, structural_skip_n=600, structural_skip_pct=0.6,
+             true_missing_n=n, true_missing_pct=n / 1000, observed_n=99400 - n, observed_pct=(99400 - n) / 1000)
+        for row, n in zip(payloads["/overview"]["completeness_by_module"][:3], [399, 400, 401], strict=True)
+    ]
+    overview = dict(payloads["/overview"], completeness_by_module=rows, completeness_by_variable=rows[:1])
+
+    def respond(method, url, **kwargs):
+        return httpx.Response(200, json=overview if url.endswith("/overview") else payloads[url.removeprefix(BASE)])
+
+    monkeypatch.setattr(httpx, "request", respond)
     at = AppTest.from_file(str(APP), default_timeout=90).run()
     assert_healthy(at)
-    assert [tab.label for tab in at.tabs] == TABS
-    overview = at.tabs[0]
-    assert metrics(at)["Adult Exam Cohort"] == "6,064"
-    assert metrics(at)["NHANES Modules"] == "9"
-    assert metrics(at)["Core Analytic Features"] == "23"
-    assert metrics(at)["Lifestyle Clustering Cohort"] == "4,667 (77.0%)"
+    assert_missingness_view(at, rows, "modules", 2)
+    at.radio(key="completeness_view").set_value("By Core Variable").run()
+    assert_healthy(at)
+    card = at.container(key="card_overview_completeness")
+    assert not card.get("plotly_chart") and "Showing 0 of 1" in card.info[0].value
+    assert at.container(key="card_overview_sankey").get("plotly_chart")
+
+
+def test_overview_charts_controls_and_global_presentation(payloads):
+    at = AppTest.from_file(str(APP), default_timeout=90).run()
+    assert_healthy(at)
+    assert_navigation(at)
+    overview = at.container(key="section_overview")
+    overview_blocks = list(overview.children.values())
+    assert overview_blocks[1].key == "card_preparation"
+    assert overview_blocks[2].proto.component_name == "nhanes_cleaning_story"
+    flow = at.container(key="card_preparation")
+    assert re.findall(r"<strong>\d+ · (\w+)</strong>", flow.html[0].value) == [
+        "Acquisition", "Standardization", "Integration", "Cleaning"]
+    for detail in ["11,933 rows and 55 columns", "1,096 cells across 29 fields", "SEQN"]:
+        assert detail in flow.html[0].value
+    description = " ".join(item.value for item in flow.markdown)
+    assert all(item in description for item in ["CDC/NCHS", "6,064", "Five imputations", "4,667"])
+    assert {"Adult Exam Cohort", "NHANES Modules", "Core Analytic Features",
+            "Lifestyle Clustering Cohort"}.isdisjoint(metrics(at))
     charts = [json.loads(c.proto.spec) for c in overview.get("plotly_chart")]
-    assert [c["data"][0]["type"] for c in charts] == ["bar", "bar", "sankey", "treemap", "bar"]
-    assert len(charts[4]["data"]) == 6
-    assert len(charts[4]["layout"]["shapes"]) == 14  # Six medians and eight reference cutoffs.
-    assert len(charts[1]["data"][0]["y"]) == 9
+    assert [c["data"][0]["type"] for c in charts] == ["bar", "bar", "sankey", "bar"]
+    assert len(charts[3]["data"]) == 6
+    assert len(charts[3]["layout"]["shapes"]) == 14  # Six medians and eight reference cutoffs.
+    assert_missingness_view(at, payloads["/overview"]["completeness_by_module"], "modules", 5)
     assert all("(" in label for label in charts[1]["data"][0]["y"])
-    at.radio(key="completeness_view").set_value("By Core Variable (23)").run()
+    at.radio(key="completeness_view").set_value("By Core Variable").run()
     assert_healthy(at)
-    chart = json.loads(at.tabs[0].get("plotly_chart")[1].proto.spec)
-    assert len(chart["data"][0]["y"]) == 23
+    chart = json.loads(at.container(key="section_overview").get("plotly_chart")[1].proto.spec)
+    assert_missingness_view(at, payloads["/overview"]["completeness_by_variable"], "variables", 11)
     assert any("Income-to-poverty ratio (INDFMPIR)" == label.replace("<br>", " ") for label in chart["data"][0]["y"])
-    at.selectbox(key="dictionary_domain").set_value("Demographics").run()
-    assert_healthy(at)
-    dictionary = next(t.value for t in at.dataframe if "Unit / Coding Rules" in t.value)
-    assert len(dictionary) == 8 and set(dictionary.Domain) == {"Demographics"}
-    assert "Income-to-poverty ratio (INDFMPIR)" in dictionary.Variable.tolist()
     for chart in at.get("plotly_chart"):
         spec = json.loads(chart.proto.spec)
         assert spec["layout"]["paper_bgcolor"] == "rgba(0,0,0,0)"
