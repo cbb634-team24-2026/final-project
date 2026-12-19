@@ -336,16 +336,18 @@ Interactive API documentation: [http://127.0.0.1:8000/docs](http://127.0.0.1:800
 
 [dashboard/app.py](dashboard/app.py) is an English-only Streamlit + Plotly frontend. It obtains all analysis data through **HTTP requests with `httpx`**; it never imports `api/`, reads local CSVs or fits models. The light interface uses white cards on `#F8FAFC`, teal protective estimates (`#0D9488`) and coral risk estimates (`#E11D48`).
 
-| Tab | Views and interactions |
+The four sections share one continuous page. Use the sticky navigation to scroll to any heading without changing the current filters.
+
+| Section | Views and interactions |
 |---|---|
-| **Overview & Variables** | Cohort eligibility branches, module/feature completeness, Sankey and Treemap variable architecture, six baseline histograms and filterable coding dictionary |
-| **01 · MI & Sensitivity (Analysis 1)** | Compare five depression settings including BMI adjustment. Select exposures and drag the MNAR pin to an integer shift from −4 to +4 to inspect changes in significance. Expand the diagnostics panel for mechanism tests and imputation summaries. |
-| **02 · Multivariable Regression (Analysis 2)** | Filter by outcome, PHQ-9 cutoff, age, gender and diet. Review the model specification, switch between lifestyle and covariate forests, compare all four outcomes, check BMI sensitivity for the three non-obesity outcomes and inspect ORs, 95% CIs, p-values and FMI. |
-| **03 · Lifestyle Clustering (Analysis 3)** | Explore the three baseline profiles or change the feature set, k or weights. Each exploratory card shows the two largest absolute mean z scores and original-scale summaries. Inspect the heatmap, PCA, external comparisons and Table 1. |
+| **Overview & Variables** | Cohort eligibility branches, module/feature completeness, a full-width Sankey of variable roles and six baseline histograms |
+| **01 · MI & Sensitivity (Analysis 1)** | Compare five depression settings including BMI adjustment. Select exposures and drag the MNAR pin to an integer shift from −4 to +4 to inspect changes in significance. |
+| **02 · Multivariable Regression (Analysis 2)** | Filter by outcome, PHQ-9 cutoff, age, gender and diet. Review the model specification, switch between lifestyle and covariate forests, compare all four outcomes and inspect ORs, 95% CIs, p-values and FMI. |
+| **03 · Lifestyle Clustering (Analysis 3)** | Explore the three baseline profiles or change the feature set, k or weights. Each exploratory card shows the two largest absolute mean z scores and original-scale summaries. Inspect the heatmap, PCA and external comparisons. |
 
 Charts have transparent backgrounds, hidden modebars and fixed axes except the PCA scatter. Tables and hover text use meaningful names with variable codes; p/q-values use scientific notation below 0.001, counts use comma separators, and OR/CI values use two decimals.
 
-The sidebar checks `/health` first and displays connection status, cohort N, API URL and Refresh Data. Connection failures and API error details appear as concise messages. The frontend has no caption elements, disclaimer callouts or JSON display blocks. Clustering results are fetched exclusively from `/clustering/profiles`.
+The API indicator at the right of the navigation bar reflects the latest `/health` check. Open it to view connection status and Cohort N, edit the API URL or select Refresh Data. Connection failures and API error details appear as concise messages. The frontend has no caption elements, disclaimer callouts or JSON display blocks. Clustering results are fetched exclusively from `/clustering/profiles`.
 
 In a second terminal, from the project root:
 
@@ -354,9 +356,9 @@ source .venv/bin/activate
 streamlit run dashboard/app.py
 ```
 
-Local preview: [http://127.0.0.1:8501](http://127.0.0.1:8501). The default backend is `http://127.0.0.1:8000/api/v1`; override it with `NHANES_API_BASE` or the sidebar URL field. See [dashboard/README.md](dashboard/README.md) for interaction and caching details.
+Local preview: [http://127.0.0.1:8501](http://127.0.0.1:8501). The default backend is `http://127.0.0.1:8000/api/v1`; override it with `NHANES_API_BASE` or the API URL field in the navigation bar. See [dashboard/README.md](dashboard/README.md) for interaction and caching details.
 
-[Dashboard snapshots](dashboard/previews/README.md) show the earlier overview and the [independent editorial preview](dashboard/README-editorial.md). The tab descriptions above reflect the current main application.
+[Dashboard snapshots](dashboard/previews/README.md) show the earlier overview and the [independent editorial preview](dashboard/README-editorial.md). The section descriptions above reflect the current main application.
 
 ### Verification
 
