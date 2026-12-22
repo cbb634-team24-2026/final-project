@@ -128,7 +128,7 @@ We deliberately avoid applying a global complete-case filter or imputation durin
 
 ### 3.3 Analytical cohort and feature construction
 
-Although the integrated dataset includes participants of different ages, our primary regression and clustering analyses focus on adults aged 20 or older who completed the examination component. This provides a common starting cohort of 6,064 participants and improves consistency across adult-specific questionnaires and health measurements.
+Given that the integrated dataset includes participants of different ages, our primary regression and clustering analyses choose to focus on adults aged 20 or older who completed the examination component. This provides a common starting cohort of 6,064 participants and improves consistency across adult-specific questionnaires and health measurements.
 
 Missingness diagnosis is performed before this restriction to examine missing-data patterns across the original survey sample. Subsequent analytical sample sizes depend on the variables and missing-data strategies required by each analysis.
 
