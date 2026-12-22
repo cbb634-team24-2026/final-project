@@ -154,7 +154,7 @@ These analysis-specific decisions are discussed in Section 4.
 
 
 
-## 4. Statistical Analyses
+## 4. Major Analyses
 
 ### 4.1 Analysis 1: Missingness Diagnosis, Multiple Imputation and Sensitivity Analysis
 
