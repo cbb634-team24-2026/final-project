@@ -475,7 +475,6 @@ streamlit run dashboard/app.py
 
 Local preview: [http://127.0.0.1:8501](http://127.0.0.1:8501). The default backend is `http://127.0.0.1:8000/api/v1`; override it with `NHANES_API_BASE` or the API URL field in the navigation bar. See [dashboard/README.md](dashboard/README.md) for interaction and caching details.
 
-[Dashboard snapshots](dashboard/previews/README.md) show the earlier overview and the [independent editorial preview](dashboard/README-editorial.md). The section descriptions above reflect the current main application.
 
 ### Interactive Data Cleaning Demo
 
