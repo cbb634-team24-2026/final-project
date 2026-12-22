@@ -26,7 +26,6 @@ We examine this question from three complementary perspectives:
 - **Multivariable logistic regression:** Examine associations between lifestyle factors and health outcomes while accounting for demographic and socioeconomic characteristics.
 - **Lifestyle and health clustering:** Explore whether participants exhibit distinguishable lifestyle patterns and how health characteristics vary across these patterns.
 
-The project is exploratory and focuses on associations rather than causal relationships.
 
 ### 1.2 Pipeline architecture
 
