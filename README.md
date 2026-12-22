@@ -571,6 +571,6 @@ Beyond the analytical findings, this project demonstrates the importance of bala
 
 ### 9.2 AI assistance
 
-ChatGPT and Codex were used throughout the project to assist with methodological discussions, code implementation, debugging, computational validation, dashboard development and documentation.
+ChatGPT and Codex (Model: GPT-6 Astra was preliminary used and GPT-5.6 was used for literacy editing. GPT-6.3 Astra replaced the role of GPT-6 Astra after published) were used throughout the project to assist with methodological discussions, code implementation, debugging, computational validation, dashboard development and documentation. Gemini Helium was used to summarize ideas from humans and then produce prompts to Codex, and validate Dashboard UI designs.
 
 The project team guided the research objectives, variable selection, methodological decisions, analytical configurations and interpretation of results. AI assistance supported the implementation and refinement of these decisions. Further details regarding the development process are provided in the corresponding component READMEs.
