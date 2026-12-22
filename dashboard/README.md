@@ -172,8 +172,7 @@ existing feature definitions; distributions do not rerun imputation.
 Design follows the supplied [dashboard-ui-standards skill](SKILL.md): readable axes,
 meaningful-name/code tables and hover, shared p/q formatting, significant-row
 tints, transparent Plotly backgrounds, hidden modebars, fixed non-PCA axes,
-and bordered cards with finding-based subtitles. Explicit overview completeness
-axes retain names plus codes as requested. See the [archived screenshots](previews/README.md) and [independent editorial preview](README-editorial.md).
+and bordered cards with finding-based subtitles.
 
 ## Cover image credit
 
