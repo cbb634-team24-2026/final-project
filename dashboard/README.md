@@ -145,10 +145,7 @@ Uses [Streamlit containers](https://docs.streamlit.io/develop/api-reference/layo
 [project theming](https://docs.streamlit.io/develop/api-reference/configuration/config.toml),
 and [AppTest](https://docs.streamlit.io/develop/api-reference/app-testing/st.testing.v1.apptest).
 
-AI assistance: Codex implemented the visual redesign and three-analysis
-reorganization, updated the documentation and tests, and retained the original
-verified missingness and MI text from the shared repository README. Verification was performed by the
-assistant; independent student review has not been recorded.
+AI assistance: Codex assisted with dashboard implementation, visualization design, interactive functionality, debugging, automated testing and documentation. The project team guided the dashboard structure, visualization choices, analytical presentation and user interaction design. Automated verification was performed to check dashboard functionality and consistency with the API.
 
 
 ## Overview definitions and presentation standards

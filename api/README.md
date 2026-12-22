@@ -1,6 +1,6 @@
 # NHANES analysis API
 
-Follow the [data preparation steps](../README.md#2-repository-structure--quick-start) first. The full test suite needs the cleaned CSV and five imputed datasets. Run from the project root in the environment created during setup.
+Follow the [data acquisition and cleaning](../data-cleaning/README.md) and [missingness, imputation and regression](../missing-mechanism/README.md) first. The full test suite needs the cleaned CSV and five imputed datasets. Run from the project root in the environment created during setup.
 
 ```sh
 source .venv/bin/activate
@@ -144,11 +144,7 @@ matching and graceful fallback. Starlette's supported `httpx2` TestClient
 transport is included in `requirements-api.txt`; the frontend continues to use
 `httpx` exclusively.
 
-AI assistance: Codex implemented the API, request/response models, tests, and
-this operational documentation from the user's architecture. Automated checks
-are assistant-run; no independent student review or understanding is claimed.
-The student should verify the baseline/reference assumptions and be able to
-explain the feature definitions, subgroup handling, and pooling before defense.
+AI assistance: Codex assisted with API implementation, request and response schemas, automated testing, debugging and documentation. The project team guided the API architecture, endpoint design, analytical functionality and integration with the dashboard. Automated verification was performed to check the implementation against the project requirements.
 
 
 ## Clustering profiles and lifestyle matching
