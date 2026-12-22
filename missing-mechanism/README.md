@@ -277,7 +277,15 @@ The validated runtime is Python 3.12. Install the required dependencies in the p
 python -m pip install numpy pandas scipy statsmodels scikit-learn==1.10.0 threadpoolctl
 ```
 
-From the project root, first ensure that the compatibility links described in the [root README](../README.md) are available.
+From the project root, create the following compatibility links if they do not already exist:
+
+```sh
+ln -s data-cleaning final-project-data_processing
+ln -s ../data-cleaning/01_clean_codes.py missing-mechanism/01_clean_codes.py
+ln -s ../data-cleaning/variable_metadata.csv missing-mechanism/variable_metadata.csv
+```
+
+These local links allow the existing analysis scripts to locate the required data-processing files without changing the repository structure. They are excluded from version control.
 
 ### Missingness diagnosis
 

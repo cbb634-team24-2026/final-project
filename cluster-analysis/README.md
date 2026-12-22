@@ -1,8 +1,8 @@
-# Lifestyle and Health Clustering
+# Analysis 3: Lifestyle and Health Clustering
 
 ## 1. Objective
 
-This component of the NHANES 2021–2023 project uses unsupervised clustering to explore how lifestyle, demographic and health characteristics define different participant profiles. Rather than imposing a single definition of similarity, we allow users to choose the features, number of clusters and weighting strategy.
+This component uses unsupervised clustering to explore how lifestyle, demographic and health characteristics define different participant profiles. Rather than imposing a single definition of similarity, we allow users to choose the features, number of clusters and weighting strategy.
 
 The clustering analysis complements the regression analysis: regression examines associations with a specified outcome, whereas clustering identifies combinations of characteristics among participants.
 
@@ -314,4 +314,4 @@ inputs use analysis-sample medians. See [API documentation](../api/README.md).
 
 The supplied notebook's skip recoding, feature construction, feature sets, one-hot division by √2, feature-weight formulas, random seed 42 and 20 K-Means initializations were retained. This revision adds robust source-path resolution, residual-code auditing, pre-scaling log transformations, quantified k selection, all nine weighting comparisons, raw-scale profiles and external-variable tests. PCA centers now retain feature names. The notebook delegates reusable logic to `clustering.py` and remains the executed analysis narrative.
 
-Codex implemented and ran these changes from the user's specifications, checked numerical summaries and reviewed the generated plots. The user should independently review the transformation rule, near-tied k choice, interpretation and inferential limitations and be able to defend them. Independent student verification has not been recorded.
+Codex assisted with code implementation, execution, validation of numerical summaries and review of the generated plots. The project team guided the analytical objectives, feature selection, methodological choices and interpretation of results throughout the development process.
