@@ -484,12 +484,13 @@ Scroll through the dashboard to explore our data cleaning process.
 https://github.com/user-attachments/assets/14af1540-929c-46cd-b569-6aa88c27bc1f
 
 ### Dashboard Screenshots
+<img width="1917" height="954" alt="Screenshot 2026-12-22 at 2 33 03 PM" src="https://github.com/user-attachments/assets/e3eabc91-90bb-4640-adcc-02071541bd17" />
+<img width="1917" height="954" alt="Screenshot 2026-12-22 at 2 33 11 PM" src="https://github.com/user-attachments/assets/c7084da4-51bd-4846-885b-8c41bcc84f28" />
 <img width="1917" height="954" alt="Screenshot 2026-12-22 at 2 33 18 PM" src="https://github.com/user-attachments/assets/cccc15b1-93f2-4443-beca-89a28541f319" />
 <img width="1917" height="954" alt="Screenshot 2026-12-22 at 2 33 25 PM" src="https://github.com/user-attachments/assets/b2420904-2a08-439d-8c9f-ac6cccfa7c17" />
 <img width="1917" height="954" alt="Screenshot 2026-12-22 at 2 33 29 PM" src="https://github.com/user-attachments/assets/9d792d94-dab9-412c-9a1b-bcab0f8e98de" />
-<img width="1917" height="954" alt="Screenshot 2026-12-22 at 2 33 11 PM" src="https://github.com/user-attachments/assets/c7084da4-51bd-4846-885b-8c41bcc84f28" />
 <img width="1917" height="954" alt="Screenshot 2026-12-22 at 2 33 46 PM" src="https://github.com/user-attachments/assets/20697631-e747-4ebe-9271-dbfd17900365" />
-<img width="1917" height="954" alt="Screenshot 2026-12-22 at 2 33 03 PM" src="https://github.com/user-attachments/assets/e3eabc91-90bb-4640-adcc-02071541bd17" />
+
 
 ### 5.3 Verification
 
