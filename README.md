@@ -5,7 +5,7 @@
 1. [Project Overview](#1-project-overview)
 2. [Dataset Selection and Acquisition](#2-dataset-selection-and-acquisition)
 3. [Data Standardization, Storage and Preprocessing](#3-data-standardization-storage-and-preprocessing)
-4. [Statistical Analyses](#4-statistical-analyses)
+4. [Major Analyses](#4-major-analyses)
 5. [API and Dashboard Design](#5-api-and-dashboard-design)
 6. [Scalability Plan](#6-scalability-plan)
 7. [Limitations and Failure Modes](#7-limitations-and-failure-modes)
